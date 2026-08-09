@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -623,7 +624,75 @@ type mergedRow struct {
 }
 
 // Tables reconciled with a per-field LWW map instead of whole-row CAS.
-var lwwTables = map[string]bool{"tasks": true}
+var lwwTables = map[string]bool{"tasks": true, "projects": true}
+
+/* ---- tag OR-Set (add-wins) ---- */
+
+type tagClock struct {
+	A float64 `json:"a"`
+	R float64 `json:"r,omitempty"`
+}
+
+func asTagClocks(v any) (map[string]tagClock, bool) {
+	if v == nil {
+		return nil, false
+	}
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return nil, false
+	}
+	var clocks map[string]tagClock
+	if err := json.Unmarshal(raw, &clocks); err != nil {
+		return nil, false
+	}
+	return clocks, true
+}
+
+// mergeTagSets merges the OR-Set clocks of two rows: per tag, take the max
+// of the add and remove clocks; a tag is a member iff its latest add is at
+// least as new as its latest remove (add wins ties). Returns the merged
+// clocks and the membership list ordered by add time.
+func mergeTagSets(a, b map[string]tagClock) (map[string]tagClock, []string) {
+	clocks := map[string]tagClock{}
+	for id, c := range a {
+		clocks[id] = c
+	}
+	for id, c := range b {
+		existing, ok := clocks[id]
+		if !ok {
+			clocks[id] = c
+			continue
+		}
+		if c.A > existing.A {
+			existing.A = c.A
+		}
+		if c.R > existing.R {
+			existing.R = c.R
+		}
+		clocks[id] = existing
+	}
+	type member struct {
+		id string
+		at float64
+	}
+	members := []member{}
+	for id, c := range clocks {
+		if c.A >= c.R && c.A > 0 {
+			members = append(members, member{id, c.A})
+		}
+	}
+	sort.Slice(members, func(i, j int) bool {
+		if members[i].at != members[j].at {
+			return members[i].at < members[j].at
+		}
+		return members[i].id < members[j].id
+	})
+	ids := make([]string, len(members))
+	for i, m := range members {
+		ids[i] = m.id
+	}
+	return clocks, ids
+}
 
 func fieldClocks(obj map[string]any) map[string]float64 {
 	clocks := map[string]float64{}
@@ -639,8 +708,65 @@ func fieldClocks(obj map[string]any) map[string]float64 {
 	return clocks
 }
 
+/* ---- description text CRDT (positions are client-generated) ---- */
+
+type crdtElement struct {
+	P string `json:"p"`
+	C string `json:"c"`
+	D int    `json:"d,omitempty"`
+}
+
+func asCrdt(v any) ([]crdtElement, bool) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return nil, false
+	}
+	var els []crdtElement
+	if err := json.Unmarshal(raw, &els); err != nil {
+		return nil, false
+	}
+	return els, len(els) >= 0 && v != nil
+}
+
+// mergeCrdt is a state merge: union by position, tombstones win. This is
+// order-independent and idempotent — the CRDT property that makes
+// concurrent description edits combine instead of one side losing.
+func mergeCrdt(a, b []crdtElement) []crdtElement {
+	byP := map[string]crdtElement{}
+	for _, el := range a {
+		byP[el.P] = el
+	}
+	for _, el := range b {
+		if existing, ok := byP[el.P]; ok {
+			if el.D == 1 {
+				existing.D = 1
+				byP[el.P] = existing
+			}
+		} else {
+			byP[el.P] = el
+		}
+	}
+	out := make([]crdtElement, 0, len(byP))
+	for _, el := range byP {
+		out = append(out, el)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].P < out[j].P })
+	return out
+}
+
+func crdtText(els []crdtElement) string {
+	var sb strings.Builder
+	for _, el := range els {
+		if el.D == 0 {
+			sb.WriteString(el.C)
+		}
+	}
+	return sb.String()
+}
+
 // mergeLWW combines two versions of a row field-by-field: for each field,
-// the side whose per-field clock is newer wins. Ties keep the server value.
+// the side whose per-field clock is newer wins (the description CRDT is
+// instead merged element-wise). Ties keep the server value.
 func mergeLWW(serverData, clientData json.RawMessage) (json.RawMessage, error) {
 	var serverObj, clientObj map[string]any
 	if err := json.Unmarshal(serverData, &serverObj); err != nil {
@@ -687,6 +813,32 @@ func mergeLWW(serverData, clientData json.RawMessage) (json.RawMessage, error) {
 			mergedClocks[f] = ct
 		}
 	}
+
+	// Description: when both sides carry the CRDT, merge it element-wise
+	// and re-derive the visible string — concurrent text edits combine.
+	if sCrdt, ok := asCrdt(serverObj["descriptionCrdt"]); ok {
+		if cCrdt, ok := asCrdt(clientObj["descriptionCrdt"]); ok {
+			combined := mergeCrdt(sCrdt, cCrdt)
+			merged["descriptionCrdt"] = combined
+			text := crdtText(combined)
+			if text == "" {
+				delete(merged, "description")
+			} else {
+				merged["description"] = text
+			}
+		}
+	}
+
+	// Tags: when both sides carry OR-Set clocks, merge them element-wise —
+	// concurrent tag adds/removes from different devices all survive.
+	if sTags, ok := asTagClocks(serverObj["tagClocks"]); ok {
+		if cTags, ok := asTagClocks(clientObj["tagClocks"]); ok {
+			clocks, members := mergeTagSets(sTags, cTags)
+			merged["tagClocks"] = clocks
+			merged["tagIds"] = members
+		}
+	}
+
 	merged["_f"] = mergedClocks
 	return json.Marshal(merged)
 }
@@ -818,6 +970,25 @@ func (s *server) handlePush(w http.ResponseWriter, r *http.Request) {
 			events = append(events, map[string]any{"table": c.Table, "op": "clear"})
 		}
 	}
+	// Cross-row invariants (focused ⇔ one open session) cannot be enforced
+	// by per-row merges; repair them whenever tasks or sessions changed.
+	touchedFocus := false
+	for _, c := range body.Changes {
+		if c.Table == "tasks" || c.Table == "focusSessions" {
+			touchedFocus = true
+			break
+		}
+	}
+	if touchedFocus {
+		repaired, repairEvents, err := repairFocusInvariants(ctx, tx, uid)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		merged = append(merged, repaired...)
+		events = append(events, repairEvents...)
+	}
+
 	if err := tx.Commit(ctx); err != nil {
 		s.fail(w, err)
 		return
@@ -843,6 +1014,176 @@ func withVersion(data json.RawMessage, version int64) json.RawMessage {
 		return data
 	}
 	return out
+}
+
+/* ---- focus invariant repair ---- */
+
+func newUUID() string {
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	b[6] = (b[6] & 0x0f) | 0x40
+	b[8] = (b[8] & 0x3f) | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+}
+
+type recordRow struct {
+	id      string
+	version int64
+	data    map[string]any
+}
+
+func loadUserRows(ctx context.Context, tx pgx.Tx, uid, table, extraWhere string) ([]recordRow, error) {
+	rows, err := tx.Query(ctx,
+		"SELECT id, version, data FROM records WHERE user_id = $1 AND table_name = $2 AND NOT deleted"+extraWhere,
+		uid, table)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []recordRow
+	for rows.Next() {
+		var r recordRow
+		var raw []byte
+		if err := rows.Scan(&r.id, &r.version, &raw); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(raw, &r.data); err != nil {
+			continue
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func str(v any) string {
+	s, _ := v.(string)
+	return s
+}
+
+// repairFocusInvariants enforces, across whatever concurrent devices did:
+//   - open sessions belong to live, focused, unpaused tasks
+//   - a focused unpaused task has exactly one open session
+//
+// Cross-row rules like these cannot be expressed by per-row merges, so the
+// server repairs them transactionally after every push that touches tasks
+// or sessions. Repaired/created rows are returned so the pushing client
+// adopts them; they are also broadcast to other windows.
+func repairFocusInvariants(ctx context.Context, tx pgx.Tx, uid string) ([]mergedRow, []map[string]any, error) {
+	tasks, err := loadUserRows(ctx, tx, uid, "tasks", "")
+	if err != nil {
+		return nil, nil, err
+	}
+	// Only open sessions matter; closed history can be arbitrarily large.
+	sessions, err := loadUserRows(ctx, tx, uid, "focusSessions", " AND NOT (data ? 'endedAt')")
+	if err != nil {
+		return nil, nil, err
+	}
+
+	taskByID := map[string]recordRow{}
+	for _, t := range tasks {
+		taskByID[t.id] = t
+	}
+	wantsSession := func(t recordRow) bool {
+		if str(t.data["status"]) != "focus" {
+			return false
+		}
+		if _, archived := t.data["archivedAt"]; archived {
+			return false
+		}
+		if paused, _ := t.data["focusPaused"].(bool); paused {
+			return false
+		}
+		return true
+	}
+
+	now := time.Now().UTC()
+	nowISO := now.Format("2006-01-02T15:04:05.000Z")
+	var repaired []mergedRow
+	var events []map[string]any
+
+	saveRow := func(table string, r recordRow) error {
+		raw, err := json.Marshal(r.data)
+		if err != nil {
+			return err
+		}
+		next := r.version + 1
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO records (user_id, table_name, id, data, version, deleted, updated_at)
+			VALUES ($1, $2, $3, $4, $5, false, now())
+			ON CONFLICT (table_name, id) DO UPDATE
+			SET data = EXCLUDED.data, version = EXCLUDED.version, updated_at = now()`,
+			uid, table, r.id, string(raw), next); err != nil {
+			return err
+		}
+		withV := withVersion(raw, next)
+		repaired = append(repaired, mergedRow{table, r.id, next, withV})
+		events = append(events, map[string]any{"table": table, "op": "put", "key": r.id, "data": withV})
+		return nil
+	}
+
+	closeSession := func(sess recordRow) error {
+		started, _ := time.Parse(time.RFC3339, str(sess.data["startedAt"]))
+		duration := now.Sub(started).Milliseconds()
+		if duration < 0 {
+			duration = 0
+		}
+		sess.data["endedAt"] = nowISO
+		sess.data["durationMs"] = duration
+		return saveRow("focusSessions", sess)
+	}
+
+	openByTask := map[string][]recordRow{}
+	for _, sess := range sessions {
+		if _, ended := sess.data["endedAt"]; ended {
+			continue
+		}
+		taskID := str(sess.data["taskId"])
+		task, exists := taskByID[taskID]
+		if !exists || !wantsSession(task) {
+			if err := closeSession(sess); err != nil {
+				return nil, nil, err
+			}
+			continue
+		}
+		openByTask[taskID] = append(openByTask[taskID], sess)
+	}
+
+	for taskID, opens := range openByTask {
+		if len(opens) <= 1 {
+			continue
+		}
+		// Concurrent double-focus: keep the newest session, close the rest.
+		sort.Slice(opens, func(i, j int) bool {
+			return str(opens[i].data["startedAt"]) > str(opens[j].data["startedAt"])
+		})
+		for _, sess := range opens[1:] {
+			if err := closeSession(sess); err != nil {
+				return nil, nil, err
+			}
+		}
+		openByTask[taskID] = opens[:1]
+	}
+
+	for _, t := range tasks {
+		if !wantsSession(t) || len(openByTask[t.id]) > 0 {
+			continue
+		}
+		session := recordRow{
+			id:      newUUID(),
+			version: 0,
+			data: map[string]any{
+				"id":        "",
+				"taskId":    t.id,
+				"projectId": str(t.data["projectId"]),
+				"startedAt": nowISO,
+			},
+		}
+		session.data["id"] = session.id
+		if err := saveRow("focusSessions", session); err != nil {
+			return nil, nil, err
+		}
+	}
+	return repaired, events, nil
 }
 
 func (s *server) handleEvents(w http.ResponseWriter, r *http.Request) {

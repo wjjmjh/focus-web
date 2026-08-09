@@ -18,7 +18,7 @@ function task(id: string, projectId: string, overrides: Partial<Task> = {}): Tas
     status: "ready",
     priority: "none",
     tagIds: [],
-    sortOrder: 1000,
+    sortOrder: "i",
     createdAt: t,
     updatedAt: t,
     ...overrides,

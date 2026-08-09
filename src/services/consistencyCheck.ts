@@ -1,6 +1,7 @@
 import { db } from "../db/database";
 import { nowIso } from "../shared/utils/time";
 import { openSession } from "./focusService";
+import { positionBetween } from "./textCrdt";
 
 /**
  * Startup invariant check and repair:
@@ -9,8 +10,39 @@ import { openSession } from "./focusService";
  *  - archived tasks are never focused
  *  - done tasks have completedAt
  */
+/**
+ * One-time migration: numeric sort orders (legacy float scheme) become
+ * fractional strings. Runs per column so relative order is preserved.
+ */
+async function migrateNumericSortOrders(repairs: string[]): Promise<void> {
+  const numeric = await db.tasks
+    .filter((t) => typeof (t.sortOrder as unknown) === "number")
+    .toArray();
+  if (numeric.length === 0) return;
+  const byColumn = new Map<string, typeof numeric>();
+  for (const t of numeric) {
+    const key = `${t.projectId}|${t.status}|${t.archivedAt ?? ""}`;
+    const list = byColumn.get(key) ?? [];
+    list.push(t);
+    byColumn.set(key, list);
+  }
+  for (const list of byColumn.values()) {
+    list.sort((a, b) => Number(a.sortOrder) - Number(b.sortOrder));
+    let prev = "";
+    for (const t of list) {
+      const next = positionBetween(prev, "");
+      await db.tasks.update(t.id, { sortOrder: next });
+      prev = next;
+    }
+  }
+  repairs.push(`Migrated ${numeric.length} task sort order(s) to fractional strings.`);
+}
+
 export async function runConsistencyCheck(): Promise<string[]> {
   const repairs: string[] = [];
+  await db.transaction("rw", [db.tasks], async () => {
+    await migrateNumericSortOrders(repairs);
+  });
   await db.transaction("rw", [db.tasks, db.focusSessions], async () => {
     const now = nowIso();
     const closeSession = async (id: string, startedAt: string) => {

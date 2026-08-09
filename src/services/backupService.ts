@@ -26,6 +26,12 @@ const projectSchema = z.object({
   color: z.string().optional(),
   icon: z.string().optional(),
   tagIds: z.array(z.uuid()).optional(),
+  tagClocks: z
+    .record(z.string(), z.object({ a: z.number(), r: z.number().optional() }))
+    .optional(),
+  descriptionCrdt: z
+    .array(z.object({ p: z.string(), c: z.string(), d: z.literal(1).optional() }))
+    .optional(),
   createdAt: isoString,
   updatedAt: isoString,
   archivedAt: isoString.optional(),
@@ -36,12 +42,19 @@ const taskSchema = z.object({
   projectId: z.uuid(),
   title: z.string(),
   description: z.string().optional(),
+  descriptionCrdt: z
+    .array(z.object({ p: z.string(), c: z.string(), d: z.literal(1).optional() }))
+    .optional(),
   status: z.enum(["backlog", "ready", "focus", "done"]),
   priority: z.enum(["none", "low", "medium", "high", "critical"]),
   dueDate: z.string().optional(),
   focusPaused: z.boolean().optional(),
   tagIds: z.array(z.uuid()),
-  sortOrder: z.number(),
+  tagClocks: z
+    .record(z.string(), z.object({ a: z.number(), r: z.number().optional() }))
+    .optional(),
+  // Legacy exports carry numeric sort orders; startup migration converts.
+  sortOrder: z.union([z.string(), z.number()]),
   createdAt: isoString,
   updatedAt: isoString,
   completedAt: isoString.optional(),

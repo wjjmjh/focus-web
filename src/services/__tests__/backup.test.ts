@@ -151,7 +151,7 @@ describe("workspace backup", () => {
           status: "backlog",
           priority: "none",
           tagIds: [],
-          sortOrder: 1000,
+          sortOrder: "i",
           createdAt: new Date().toISOString(),
           updatedAt: new Date().toISOString(),
         },

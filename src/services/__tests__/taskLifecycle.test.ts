@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { db } from "../../db/database";
 import { clearDatabase, seedProject, seedTask } from "../../test/helpers";
+import { compareSortOrder } from "../../shared/utils/ordering";
 import { createTag, deleteTag } from "../tagService";
 import {
   archiveTasks,
@@ -19,7 +20,7 @@ describe("task lifecycle", () => {
     const project = await seedProject();
     const a = await createTask(project.id, "First", "backlog");
     const b = await createTask(project.id, "Second", "backlog");
-    expect(b.sortOrder).toBeGreaterThan(a.sortOrder);
+    expect(compareSortOrder(a.sortOrder, b.sortOrder)).toBeLessThan(0);
     expect(a.status).toBe("backlog");
     expect(
       await db.taskActivities.where("taskId").equals(a.id).count(),
@@ -42,7 +43,7 @@ describe("task lifecycle", () => {
     const ordered = (
       await db.tasks.where("[projectId+status]").equals([project.id, "ready"]).toArray()
     )
-      .sort((x, y) => x.sortOrder - y.sortOrder)
+      .sort((x, y) => compareSortOrder(x.sortOrder, y.sortOrder))
       .map((t) => t.title);
     expect(ordered).toEqual(["C", "A", "B"]);
     expect(a.id).toBeDefined();

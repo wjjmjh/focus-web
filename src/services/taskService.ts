@@ -1,12 +1,14 @@
 import { db } from "../db/database";
 import type { Priority, Task, TaskStatus } from "../shared/types";
 import {
-  normalizedOrders,
+  compareSortOrder,
   orderForAppend,
   orderForInsert,
 } from "../shared/utils/ordering";
 import { nowIso } from "../shared/utils/time";
 import { activityRecord } from "./activity";
+import { seedTagClocks, updateTagClocks } from "./orSet";
+import { applyTextEdit, crdtFromText } from "./textCrdt";
 import { closeSessionsForTask, openSession } from "./focusService";
 import { deleteAttachment } from "./attachmentService";
 
@@ -19,7 +21,7 @@ function boardTasksQuery(projectId: string, status: TaskStatus) {
 
 async function sortedColumn(projectId: string, status: TaskStatus): Promise<Task[]> {
   const tasks = await boardTasksQuery(projectId, status).toArray();
-  return tasks.sort((a, b) => a.sortOrder - b.sortOrder);
+  return tasks.sort((a, b) => compareSortOrder(a.sortOrder, b.sortOrder));
 }
 
 export interface NewTaskExtras {
@@ -42,6 +44,7 @@ export async function createTask(
     const now = nowIso();
     const description = extras.description?.trim();
     const task: Task = {
+      ...(description ? { descriptionCrdt: crdtFromText(description) } : {}),
       id: crypto.randomUUID(),
       projectId,
       title: trimmed,
@@ -50,6 +53,7 @@ export async function createTask(
       ...(description ? { description } : {}),
       ...(extras.dueDate ? { dueDate: extras.dueDate } : {}),
       tagIds: extras.tagIds ?? [],
+      ...(extras.tagIds?.length ? { tagClocks: seedTagClocks(extras.tagIds) } : {}),
       sortOrder: orderForAppend(column.map((t) => t.sortOrder)),
       createdAt: now,
       updatedAt: now,
@@ -80,7 +84,15 @@ export async function updateTask(id: string, patch: TaskPatch): Promise<void> {
     if (!task) throw new Error("This task no longer exists.");
     const update: Partial<Task> = { updatedAt: nowIso() };
     if (patch.title !== undefined && patch.title.trim()) update.title = patch.title.trim();
-    if (patch.description !== undefined) update.description = patch.description || undefined;
+    if (patch.description !== undefined) {
+      const prevText = task.description ?? "";
+      const nextText = patch.description || "";
+      if (nextText !== prevText) {
+        const prevCrdt = task.descriptionCrdt ?? crdtFromText(prevText);
+        update.descriptionCrdt = applyTextEdit(prevCrdt, prevText, nextText);
+      }
+      update.description = patch.description || undefined;
+    }
     if (patch.priority !== undefined && patch.priority !== task.priority) {
       update.priority = patch.priority;
       await db.taskActivities.add(
@@ -124,17 +136,9 @@ export async function moveTask(
     const now = nowIso();
 
     const column = (await sortedColumn(task.projectId, toStatus)).filter((t) => t.id !== taskId);
-    let orders = column.map((t) => t.sortOrder);
-    let sortOrder =
+    const orders = column.map((t) => t.sortOrder);
+    const sortOrder =
       targetIndex === undefined ? orderForAppend(orders) : orderForInsert(orders, targetIndex);
-    if (Number.isNaN(sortOrder)) {
-      const respaced = normalizedOrders(column.length);
-      for (let i = 0; i < column.length; i++) {
-        await db.tasks.update(column[i].id, { sortOrder: respaced[i] });
-      }
-      orders = respaced;
-      sortOrder = orderForInsert(orders, targetIndex ?? orders.length);
-    }
 
     const patch: Partial<Task> = { status: toStatus, sortOrder, updatedAt: now };
     let completed = false;
@@ -228,7 +232,11 @@ export async function setTaskTags(taskId: string, tagIds: string[]): Promise<voi
     if (!task) return;
     const before = new Set(task.tagIds);
     const after = new Set(tagIds);
-    await db.tasks.update(taskId, { tagIds, updatedAt: nowIso() });
+    await db.tasks.update(taskId, {
+      tagIds,
+      tagClocks: updateTagClocks(task.tagIds, task.tagClocks, tagIds),
+      updatedAt: nowIso(),
+    });
     for (const id of tagIds) {
       if (!before.has(id)) {
         await db.taskActivities.add(activityRecord(taskId, "tag_added", { tagId: id }));

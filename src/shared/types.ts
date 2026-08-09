@@ -10,13 +10,30 @@ export interface Project {
   id: string;
   name: string;
   description?: string;
+  /** CRDT form of `description`; concurrent edits merge character-wise. */
+  descriptionCrdt?: TextCrdtElement[];
   color?: string;
   icon?: string;
   /** Optional labels; absent on records created before project tags existed. */
   tagIds?: string[];
+  /** OR-Set clocks for `tagIds`; concurrent tag adds/removes merge. */
+  tagClocks?: TagClocks;
   createdAt: string;
   updatedAt: string;
   archivedAt?: string;
+}
+
+/** Add/remove clocks per tag id — the add-wins OR-Set backing `tagIds`. */
+export type TagClocks = Record<string, { a: number; r?: number }>;
+
+/** One character of a task description's sequence CRDT. */
+export interface TextCrdtElement {
+  /** Fractional position string; total order by plain string comparison. */
+  p: string;
+  /** The character. */
+  c: string;
+  /** Tombstone: deleted but kept for ordering. */
+  d?: 1;
 }
 
 export interface Task {
@@ -24,6 +41,8 @@ export interface Task {
   projectId: string;
   title: string;
   description?: string;
+  /** CRDT form of `description`; concurrent edits merge character-wise. */
+  descriptionCrdt?: TextCrdtElement[];
   status: TaskStatus;
   priority: Priority;
   /**
@@ -35,7 +54,14 @@ export interface Task {
   /** A focused task whose timer is paused: in the Focus column, no open session. */
   focusPaused?: boolean;
   tagIds: string[];
-  sortOrder: number;
+  /** OR-Set clocks for `tagIds`; concurrent tag adds/removes merge. */
+  tagClocks?: TagClocks;
+  /**
+   * Fractional position string (see positionBetween); plain string
+   * comparison orders a column. Legacy rows may still hold numbers until
+   * the startup migration converts them.
+   */
+  sortOrder: string;
   createdAt: string;
   updatedAt: string;
   completedAt?: string;

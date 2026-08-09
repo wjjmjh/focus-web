@@ -1,40 +1,46 @@
 import { describe, expect, it } from "vitest";
-import {
-  ORDER_GAP,
-  normalizedOrders,
-  orderForAppend,
-  orderForInsert,
-  orderForPrepend,
-} from "../ordering";
+import { compareSortOrder, orderForAppend, orderForInsert } from "../ordering";
 
-describe("fractional ordering", () => {
-  it("appends with a gap", () => {
-    expect(orderForAppend([])).toBe(ORDER_GAP);
-    expect(orderForAppend([1000, 2000])).toBe(3000);
+const sorted = (orders: string[]) => [...orders].sort(compareSortOrder);
+
+describe("fractional string ordering", () => {
+  it("appends after the current maximum", () => {
+    let orders: string[] = [];
+    for (let i = 0; i < 50; i++) {
+      const next = orderForAppend(orders);
+      for (const existing of orders) {
+        expect(compareSortOrder(existing, next)).toBeLessThan(0);
+      }
+      orders.push(next);
+      orders = sorted(orders);
+    }
   });
 
-  it("prepends with a gap", () => {
-    expect(orderForPrepend([])).toBe(ORDER_GAP);
-    expect(orderForPrepend([1000, 2000])).toBe(0);
+  it("inserts between any two neighbours without ever needing a renumber", () => {
+    const orders = [orderForAppend([])];
+    orders.push(orderForAppend(orders));
+    // Repeatedly insert into the middle — the classic renumber trigger.
+    for (let i = 0; i < 100; i++) {
+      const index = 1;
+      const next = orderForInsert(orders, index);
+      expect(compareSortOrder(orders[index - 1], next)).toBeLessThan(0);
+      expect(compareSortOrder(next, orders[index])).toBeLessThan(0);
+      orders.splice(index, 0, next);
+    }
+    expect(sorted(orders)).toEqual(orders);
   });
 
-  it("inserts at the midpoint", () => {
-    expect(orderForInsert([1000, 2000], 1)).toBe(1500);
+  it("inserts at the head and tail", () => {
+    const a = orderForInsert([], 0);
+    const head = orderForInsert([a], 0);
+    const tail = orderForInsert([a], 1);
+    expect(compareSortOrder(head, a)).toBeLessThan(0);
+    expect(compareSortOrder(a, tail)).toBeLessThan(0);
   });
 
-  it("inserts at the edges", () => {
-    expect(orderForInsert([1000, 2000], 0)).toBe(0);
-    expect(orderForInsert([1000, 2000], 2)).toBe(3000);
-    expect(orderForInsert([], 0)).toBe(ORDER_GAP);
-  });
-
-  it("signals NaN when neighbours are too dense to split", () => {
-    const a = 1000;
-    const b = 1000 + 1e-9;
-    expect(Number.isNaN(orderForInsert([a, b], 1))).toBe(true);
-  });
-
-  it("normalizes to evenly spaced values", () => {
-    expect(normalizedOrders(3)).toEqual([1000, 2000, 3000]);
+  it("orders legacy numeric values before strings, stably", () => {
+    expect(compareSortOrder(1000, 2000)).toBeLessThan(0);
+    expect(compareSortOrder(1000, "i")).toBeLessThan(0);
+    expect(compareSortOrder("i", 1000)).toBeGreaterThan(0);
   });
 });

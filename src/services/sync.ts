@@ -1,5 +1,6 @@
 import type { DBCore, DBCoreMutateRequest, Middleware } from "dexie";
 import { db } from "../db/database";
+import { hlcNow } from "./clock";
 
 /**
  * Sync engine: IndexedDB is the fast local replica, PostgreSQL (behind the
@@ -38,14 +39,7 @@ const CLIENT_ID = crypto.randomUUID();
  * Tables merged per-field (LWW map) instead of whole-row CAS: concurrent
  * edits to different fields of the same row both survive.
  */
-const LWW_TABLES = new Set(["tasks"]);
-
-/** Lamport-ish clock: wall time, monotonic within this window. */
-let hlcLast = 0;
-function hlcNow(): number {
-  hlcLast = Math.max(Date.now(), hlcLast + 1);
-  return hlcLast;
-}
+const LWW_TABLES = new Set(["tasks", "projects"]);
 
 /**
  * Stamps `next._f[field]` for every field that differs from the prior
@@ -249,8 +243,10 @@ function changesFor(table: string, keyPath: string, req: DBCoreMutateRequest): C
   if (req.type === "delete") {
     return req.keys.map((k) => ({ table, op: "delete" as const, key: String(k) }));
   }
-  // deleteRange — only ever used as table.clear() in this app.
-  return [{ table, op: "clear" }];
+  // deleteRange is handled separately (expanded to per-key deletes before
+  // the write); reaching here means a range we failed to expand — record
+  // nothing rather than risk over-deleting server-side.
+  return [];
 }
 
 const outboxMiddleware: Middleware<DBCore> = {
@@ -283,6 +279,32 @@ const outboxMiddleware: Middleware<DBCore> = {
                   return res;
                 });
               });
+            }
+            // Range deletes (incl. table.clear()): resolve the affected
+            // primary keys BEFORE deleting and record per-key deletes.
+            // Never map a range to a table-level clear — Dexie also uses
+            // deleteRange for partial ranges, and a whole-table clear op
+            // would wipe rows this client never touched.
+            if (active && req.type === "deleteRange") {
+              return table
+                .query({
+                  trans: req.trans,
+                  values: false,
+                  query: { index: table.schema.primaryKey, range: req.range },
+                })
+                .then(({ result }) =>
+                  table.mutate(req).then((res) => {
+                    recordOnCommit(
+                      req.trans,
+                      (result as unknown[]).map((k) => ({
+                        table: name,
+                        op: "delete" as const,
+                        key: String(k),
+                      })),
+                    );
+                    return res;
+                  }),
+                );
             }
             return table.mutate(req).then((res) => {
               if (active) {

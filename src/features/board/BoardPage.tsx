@@ -20,6 +20,7 @@ import { useParams } from "react-router-dom";
 import { db } from "../../db/database";
 import type { Tag, Task, TaskStatus } from "../../shared/types";
 import { TASK_STATUSES } from "../../shared/types";
+import { compareSortOrder } from "../../shared/utils/ordering";
 import { markDragEnded } from "../../store/uiStore";
 import { Column } from "./Column";
 import { ActiveFilterChips, EMPTY_FILTERS, FilterBar, type BoardFilters } from "./FilterBar";
@@ -189,7 +190,7 @@ export function BoardPage() {
 
   const layoutFromData = useCallback((): ColumnIds => {
     const next: ColumnIds = { backlog: [], ready: [], focus: [], done: [] };
-    const visible = [...cardById.values()].sort((a, b) => a.task.sortOrder - b.task.sortOrder);
+    const visible = [...cardById.values()].sort((a, b) => compareSortOrder(a.task.sortOrder, b.task.sortOrder));
     for (const card of visible) {
       next[card.task.status].push(card.task.id);
     }
@@ -303,7 +304,7 @@ export function BoardPage() {
     const successorId = position >= 0 ? finalList[position + 1] : undefined;
     const realColumn = (tasks ?? [])
       .filter((t) => t.status === container && t.id !== activeId)
-      .sort((a, b) => a.sortOrder - b.sortOrder);
+      .sort((a, b) => compareSortOrder(a.sortOrder, b.sortOrder));
     const successorIndex = successorId
       ? realColumn.findIndex((t) => t.id === successorId)
       : -1;
@@ -315,7 +316,7 @@ export function BoardPage() {
       before.splice(targetIndex ?? realColumn.length, 0, activeId);
       const current = (tasks ?? [])
         .filter((t) => t.status === container)
-        .sort((a, b) => a.sortOrder - b.sortOrder)
+        .sort((a, b) => compareSortOrder(a.sortOrder, b.sortOrder))
         .map((t) => t.id);
       if (before.join() === current.join()) return;
     }

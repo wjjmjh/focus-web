@@ -1,6 +1,8 @@
 import { db } from "../db/database";
 import type { Project } from "../shared/types";
 import { nowIso } from "../shared/utils/time";
+import { seedTagClocks, updateTagClocks } from "./orSet";
+import { applyTextEdit, crdtFromText } from "./textCrdt";
 import { deleteTask } from "./taskService";
 
 export async function createProject(
@@ -14,6 +16,8 @@ export async function createProject(
     id: crypto.randomUUID(),
     name: trimmed,
     ...extras,
+    ...(extras.description ? { descriptionCrdt: crdtFromText(extras.description) } : {}),
+    ...(extras.tagIds?.length ? { tagClocks: seedTagClocks(extras.tagIds) } : {}),
     createdAt: now,
     updatedAt: now,
   };
@@ -25,7 +29,21 @@ export async function updateProject(
   id: string,
   patch: Partial<Pick<Project, "name" | "description" | "color" | "icon" | "tagIds">>,
 ): Promise<void> {
-  await db.projects.update(id, { ...patch, updatedAt: nowIso() });
+  const project = await db.projects.get(id);
+  if (!project) return;
+  const update: Partial<Project> = { ...patch, updatedAt: nowIso() };
+  if (patch.description !== undefined) {
+    const prevText = project.description ?? "";
+    const nextText = patch.description ?? "";
+    if (nextText !== prevText) {
+      const prevCrdt = project.descriptionCrdt ?? crdtFromText(prevText);
+      update.descriptionCrdt = applyTextEdit(prevCrdt, prevText, nextText);
+    }
+  }
+  if (patch.tagIds !== undefined) {
+    update.tagClocks = updateTagClocks(project.tagIds ?? [], project.tagClocks, patch.tagIds);
+  }
+  await db.projects.update(id, update);
 }
 
 export async function archiveProject(id: string): Promise<void> {
