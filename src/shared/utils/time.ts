@@ -1,13 +1,8 @@
-import {
-  differenceInCalendarDays,
-  format,
-  isToday,
-  isTomorrow,
-  parseISO,
-} from "date-fns";
+import { differenceInCalendarDays, format, parseISO } from "date-fns";
+import { serverNow } from "../../services/clock";
 
 export function nowIso(): string {
-  return new Date().toISOString();
+  return new Date(serverNow()).toISOString();
 }
 
 /**
@@ -48,7 +43,7 @@ export interface DueState {
  * with the timezone. All-day dues only become overdue on the next day;
  * timed dues become overdue the second they pass.
  */
-export function dueState(dueDate: string, now: Date = new Date()): DueState {
+export function dueState(dueDate: string, now: Date = new Date(serverNow())): DueState {
   const due = parseISO(dueDate);
   const timed = dueDate.includes("T");
   const days = differenceInCalendarDays(due, now);
@@ -60,8 +55,8 @@ export function dueState(dueDate: string, now: Date = new Date()): DueState {
   if (timed && due.getTime() <= now.getTime()) {
     return { label: `Overdue by ${formatDuration(now.getTime() - due.getTime())}`, overdue: true };
   }
-  if (isToday(due)) return { label: `Today${time}`, overdue: false };
-  if (isTomorrow(due)) return { label: `Tomorrow${time}`, overdue: false };
+  if (days === 0) return { label: `Today${time}`, overdue: false };
+  if (days === 1) return { label: `Tomorrow${time}`, overdue: false };
   if (days < 7) return { label: format(due, "EEEE") + time, overdue: false };
   return { label: format(due, "d MMM") + time, overdue: false };
 }
@@ -76,8 +71,8 @@ export function formatTimeOfDay(iso: string): string {
 
 export function formatDay(iso: string): string {
   const d = parseISO(iso);
-  if (isToday(d)) return "Today";
-  const days = differenceInCalendarDays(new Date(), d);
+  const days = differenceInCalendarDays(new Date(serverNow()), d);
+  if (days === 0) return "Today";
   if (days === 1) return "Yesterday";
   if (days < 7) return format(d, "EEEE");
   return format(d, "d MMM yyyy");

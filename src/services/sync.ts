@@ -1,6 +1,6 @@
 import type { DBCore, DBCoreMutateRequest, Middleware } from "dexie";
 import { db } from "../db/database";
-import { hlcNow } from "./clock";
+import { hlcNow, observeClock, setServerTime } from "./clock";
 
 /**
  * Sync engine: IndexedDB is the fast local replica, PostgreSQL (behind the
@@ -190,6 +190,7 @@ async function flush(): Promise<void> {
           await db.table(row.table).update(row.key, { _v: row.version });
         }
         for (const row of result.merged ?? []) {
+          observeRowClocks(row.data);
           await db.table(row.table).put(row.data);
         }
       } finally {
@@ -359,6 +360,35 @@ function saveCursor(userId: string, cursor: number): void {
   }
 }
 
+/**
+ * Ratchets the HLC past every clock riding in a remote row (`_f` field
+ * clocks, OR-Set tag clocks), so this device's next edit outranks
+ * everything it has seen — the causality half of clock-skew safety.
+ */
+function observeRowClocks(row: unknown): void {
+  if (typeof row !== "object" || row === null) return;
+  const r = row as Record<string, unknown>;
+  const fields = r._f as Record<string, number> | undefined;
+  if (fields) for (const ts of Object.values(fields)) observeClock(ts);
+  const tags = r.tagClocks as Record<string, { a: number; r?: number }> | undefined;
+  if (tags) {
+    for (const clock of Object.values(tags)) {
+      observeClock(clock.a);
+      if (clock.r !== undefined) observeClock(clock.r);
+    }
+  }
+}
+
+/** Measures the server clock against ours around a health round-trip. */
+async function syncServerClock(): Promise<void> {
+  const sentAt = Date.now();
+  const res = await fetch("/api/health", { signal: AbortSignal.timeout(4000) });
+  const receivedAt = Date.now();
+  if (!res.ok) return;
+  const health = (await res.json()) as { now?: number };
+  if (typeof health.now === "number") setServerTime(health.now, sentAt, receivedAt);
+}
+
 async function replaceLocalFromSnapshot(snapshot: Snapshot): Promise<void> {
   applyingRemote = true;
   try {
@@ -368,6 +398,7 @@ async function replaceLocalFromSnapshot(snapshot: Snapshot): Promise<void> {
       async () => {
         for (const name of SYNCED_TABLES) {
           const rows = snapshot.tables[name] ?? [];
+          rows.forEach(observeRowClocks);
           await db.table(name).clear();
           if (rows.length > 0) await db.table(name).bulkAdd(rows);
         }
@@ -430,7 +461,10 @@ async function applyRemoteEvent(event: RemoteEvent): Promise<void> {
     for (const c of event.changes) {
       if (!SYNCED.has(c.table)) continue;
       const table = db.table(c.table);
-      if (c.op === "put" && c.data) await table.put(c.data);
+      if (c.op === "put" && c.data) {
+        observeRowClocks(c.data);
+        await table.put(c.data);
+      }
       else if (c.op === "delete" && c.key !== undefined) await table.delete(c.key);
       else if (c.op === "clear") await table.clear();
     }
@@ -462,6 +496,9 @@ function startEventStream(): void {
   eventSource.onopen = () => {
     if (!dropped) return;
     dropped = false;
+    // A drop may mean the device slept/travelled — re-measure the clock
+    // offset alongside catching up on missed changes.
+    void syncServerClock().catch(() => {});
     void pullLatest().catch(() => {
       // Server briefly unreachable — the flush retry loop reconverges.
     });
@@ -480,10 +517,13 @@ export type SyncStatus = "ok" | "offline" | "unauthenticated" | "disabled";
 export async function initSync(): Promise<SyncStatus> {
   if (syncDisabled()) return "disabled";
   try {
+    const sentAt = Date.now();
     const res = await fetch("/api/health", { signal: AbortSignal.timeout(4000) });
+    const receivedAt = Date.now();
     if (!res.ok) return "offline";
-    const health = (await res.json()) as { sync?: boolean };
+    const health = (await res.json()) as { sync?: boolean; now?: number };
     if (!health.sync) return "offline";
+    if (typeof health.now === "number") setServerTime(health.now, sentAt, receivedAt);
   } catch {
     return "offline";
   }

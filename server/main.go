@@ -454,6 +454,9 @@ func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	}
 	s.writeJSON(w, status, map[string]any{
 		"ok": storageOk, "storage": storageName, "sync": syncOk, "auth": true,
+		// Clients derive their clock offset from this (NTP-style), so all
+		// devices stamp timestamps from effectively one clock.
+		"now": time.Now().UnixMilli(),
 	})
 }
 

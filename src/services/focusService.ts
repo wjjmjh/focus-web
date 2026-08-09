@@ -1,6 +1,7 @@
 import { db } from "../db/database";
 import type { FocusSession, Task } from "../shared/types";
 import { nowIso } from "../shared/utils/time";
+import { serverNow } from "./clock";
 
 /**
  * Session primitives. These assume they run inside an open Dexie transaction
@@ -56,12 +57,15 @@ export async function getCurrentFocuses(): Promise<CurrentFocus[]> {
 }
 
 /** Completed + running focus time for a task, in milliseconds. */
-export async function totalFocusTimeMs(taskId: string, now: Date = new Date()): Promise<number> {
+export async function totalFocusTimeMs(
+  taskId: string,
+  now: Date = new Date(serverNow()),
+): Promise<number> {
   const sessions = await db.focusSessions.where("taskId").equals(taskId).toArray();
   return sumSessions(sessions, now);
 }
 
-export function sumSessions(sessions: FocusSession[], now: Date = new Date()): number {
+export function sumSessions(sessions: FocusSession[], now: Date = new Date(serverNow())): number {
   return sessions.reduce((total, s) => {
     if (s.endedAt !== undefined) return total + (s.durationMs ?? 0);
     return total + Math.max(0, now.getTime() - Date.parse(s.startedAt));
