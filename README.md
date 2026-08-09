@@ -8,7 +8,7 @@ A local-first Kanban and focus-tracking app. Tasks move Backlog → Ready → Fo
 - **API server** (`server/`): Go (stdlib `net/http` + pgx + AWS S3 SDK), compiled to a single static binary in a ~15 MB Alpine image. A thin same-origin boundary — `/api/files/:key` for file bytes, `/api/sync/*` for data sync; no storage credentials ever reach the browser.
 - **Object storage**: SeaweedFS (Apache-2.0, S3-compatible) holds the uploaded attachment/media bytes. The server talks plain S3, so the backend can be swapped for AWS S3, Cloudflare R2, or Garage by changing `S3_ENDPOINT`. Postgres is part of the stack for relational data; setting `STORAGE_DRIVER=postgres` stores file bytes as `bytea` rows instead (small deployments only — DB blobs bloat backups and buffer whole files in memory).
 - **Migration**: on boot with the S3 driver, any file bytes found in the Postgres `files` table are moved to object storage automatically.
-- **Fallback**: when the storage server is unreachable, the app automatically stores files in browser storage (OPFS, or IndexedDB where OPFS is unsupported), so it still works fully offline. Files saved locally before the server existed remain readable.
+- **The backend is required.** There is no browser-storage fallback: when the stack is unreachable the app shows a server-unreachable screen with a retry. IndexedDB remains only as the local reactive replica of the Postgres data.
 
 ## Run with Docker (recommended)
 
@@ -27,7 +27,25 @@ docker compose up -d db api   # Postgres + storage API (optional but recommended
 npm run dev                   # Vite dev server on :5199, proxies /api → :3001
 ```
 
-Without the containers, the app runs fully local with browser file storage.
+## Linux desktop app
+
+The `desktop/` directory wraps the built web app in an Electron shell: an
+internal loopback server hosts the bundle and proxies `/api` to the local
+backend stack (`:3001`), so sync and server-side files work when
+`docker compose` is up and the app falls back to fully-local storage when
+it is not.
+
+```bash
+npx vite build                       # build the web bundle first
+cd desktop
+npm install
+npm run start                        # run unpackaged
+npm run package                      # release/Focus-<v>.AppImage + .deb
+```
+
+Installed launcher (user-level, no sudo): the AppImage lives at
+`~/.local/opt/focus/Focus.AppImage` with a desktop entry ("Focus" in the
+app grid). The .deb installs system-wide via `sudo dpkg -i`.
 
 ## Checks
 

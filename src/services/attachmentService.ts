@@ -13,49 +13,7 @@ export interface AttachmentStorage {
   delete(storageKey: string): Promise<void>;
 }
 
-const OPFS_DIR = "attachments";
-
-async function opfsDir(): Promise<FileSystemDirectoryHandle> {
-  const root = await navigator.storage.getDirectory();
-  return root.getDirectoryHandle(OPFS_DIR, { create: true });
-}
-
-class OpfsStorage implements AttachmentStorage {
-  async save(storageKey: string, file: Blob): Promise<StoredFile> {
-    const dir = await opfsDir();
-    const handle = await dir.getFileHandle(storageKey, { create: true });
-    const writable = await handle.createWritable();
-    await writable.write(file);
-    await writable.close();
-    return { storageKey };
-  }
-  async get(storageKey: string): Promise<Blob> {
-    const dir = await opfsDir();
-    const handle = await dir.getFileHandle(storageKey);
-    return handle.getFile();
-  }
-  async delete(storageKey: string): Promise<void> {
-    const dir = await opfsDir();
-    await dir.removeEntry(storageKey).catch(() => undefined);
-  }
-}
-
-class IndexedDbStorage implements AttachmentStorage {
-  async save(storageKey: string, file: Blob): Promise<StoredFile> {
-    await db.fileBlobs.put({ storageKey, blob: file });
-    return { storageKey };
-  }
-  async get(storageKey: string): Promise<Blob> {
-    const row = await db.fileBlobs.get(storageKey);
-    if (!row) throw new Error("The attachment file could not be found on this device.");
-    return row.blob;
-  }
-  async delete(storageKey: string): Promise<void> {
-    await db.fileBlobs.delete(storageKey);
-  }
-}
-
-/** Server-backed storage: file bytes live in PostgreSQL behind the API. */
+/** Server-backed storage: file bytes live in object storage behind the API. */
 class ApiStorage implements AttachmentStorage {
   async save(storageKey: string, file: Blob): Promise<StoredFile> {
     const res = await fetch(`/api/files/${encodeURIComponent(storageKey)}`, {
@@ -83,68 +41,12 @@ class ApiStorage implements AttachmentStorage {
   }
 }
 
-function opfsSupported(): boolean {
-  return (
-    typeof navigator !== "undefined" &&
-    !!navigator.storage &&
-    typeof navigator.storage.getDirectory === "function"
-  );
-}
-
-function browserStorage(): AttachmentStorage {
-  return opfsSupported() ? new OpfsStorage() : new IndexedDbStorage();
-}
-
-/**
- * Picks the backend once per session: the PostgreSQL-backed API when the
- * storage server is reachable, otherwise browser storage (OPFS/IndexedDB) so
- * the app still works fully offline / without the server.
- */
-class AutoStorage implements AttachmentStorage {
-  private backend?: Promise<AttachmentStorage>;
-
-  private resolve(): Promise<AttachmentStorage> {
-    if (!this.backend) {
-      this.backend = (async () => {
-        try {
-          const res = await fetch("/api/health", { signal: AbortSignal.timeout(2000) });
-          if (res.ok) return new ApiStorage();
-        } catch {
-          // Server absent or unreachable — stay fully local.
-        }
-        return browserStorage();
-      })();
-    }
-    return this.backend;
-  }
-
-  async save(storageKey: string, file: Blob): Promise<StoredFile> {
-    return (await this.resolve()).save(storageKey, file);
-  }
-  async get(storageKey: string): Promise<Blob> {
-    const backend = await this.resolve();
-    try {
-      return await backend.get(storageKey);
-    } catch (err) {
-      // Files saved before the server existed still live in browser storage.
-      if (backend instanceof ApiStorage) return browserStorage().get(storageKey);
-      throw err;
-    }
-  }
-  async delete(storageKey: string): Promise<void> {
-    const backend = await this.resolve();
-    await backend.delete(storageKey);
-    if (backend instanceof ApiStorage) {
-      await browserStorage().delete(storageKey).catch(() => undefined);
-    }
-  }
-}
-
 let storageInstance: AttachmentStorage | undefined;
 
+/** The backend API is the only file store — there is no browser fallback. */
 export function attachmentStorage(): AttachmentStorage {
   if (!storageInstance) {
-    storageInstance = new AutoStorage();
+    storageInstance = new ApiStorage();
   }
   return storageInstance;
 }

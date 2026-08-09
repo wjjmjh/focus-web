@@ -209,37 +209,42 @@ async function replaceLocalFromSnapshot(snapshot: Snapshot): Promise<void> {
   }
 }
 
+export type SyncStatus = "ok" | "offline" | "disabled";
+
 /**
- * Runs before first render. Fast no-op when the server is unreachable or
- * sync is disabled (e2e sets the no-sync flag).
+ * Runs before first render. The backend is required: "offline" blocks the
+ * app with a server-unreachable screen. "disabled" is a test-only escape
+ * hatch (e2e sets the no-sync flag so tests never touch real data).
  */
-export async function initSync(): Promise<void> {
-  if (syncDisabled()) return;
+export async function initSync(): Promise<SyncStatus> {
+  if (syncDisabled()) return "disabled";
   try {
-    const res = await fetch("/api/health", { signal: AbortSignal.timeout(2500) });
-    if (!res.ok) return;
+    const res = await fetch("/api/health", { signal: AbortSignal.timeout(4000) });
+    if (!res.ok) return "offline";
     const health = (await res.json()) as { sync?: boolean };
-    if (!health.sync) return;
+    if (!health.sync) return "offline";
     serverAvailable = true;
   } catch {
-    return;
+    return "offline";
   }
 
   try {
-    // Local changes made while offline go up before pulling.
+    // Changes queued while the server was down go up before pulling.
     await flush();
 
     const res = await fetch("/api/sync/snapshot");
-    if (!res.ok) return;
+    if (!res.ok) return "offline";
     const snapshot = (await res.json()) as Snapshot;
     const serverEmpty = SYNCED_TABLES.every((n) => (snapshot.tables[n] ?? []).length === 0);
 
     if (serverEmpty) {
       if (await localHasData()) await seedServerFromLocal();
-      return;
+      return "ok";
     }
     await replaceLocalFromSnapshot(snapshot);
+    return "ok";
   } catch (err) {
-    console.warn("[focus-sync] initial sync failed; continuing local-only:", err);
+    console.error("[focus-sync] initial sync failed:", err);
+    return "offline";
   }
 }
