@@ -13,7 +13,10 @@ import { hlcNow } from "./clock";
  *    the stale write and re-pull server truth.
  *  - Deletes tombstone server-side, so a late edit cannot resurrect a row.
  *  - An SSE stream applies other windows'/devices' changes live.
- *  - On boot the server snapshot replaces the local replica outright.
+ *  - On boot the replica catches up incrementally: it remembers the last
+ *    applied server change sequence (cursor) and asks only for changes
+ *    since it. First boot, a user switch, or an unusable cursor fall back
+ *    to a full snapshot replace.
  */
 
 const SYNCED_TABLES = [
@@ -196,7 +199,7 @@ async function flush(): Promise<void> {
     }
     if (hadConflicts) {
       // Stale writes were dropped in favor of server state — converge.
-      await pullSnapshot();
+      await pullLatest();
     }
   } catch {
     if (retryTimer === undefined) {
@@ -325,6 +328,35 @@ db.use(outboxMiddleware);
 
 interface Snapshot {
   tables: Record<string, unknown[]>;
+  cursor: number;
+}
+
+/**
+ * Incremental sync cursor: the last server change sequence this replica
+ * has applied, per user. cursor 0 / unknown user → full snapshot.
+ */
+const LAST_USER_KEY = "focus:last-user";
+
+function cursorKey(userId: string): string {
+  return `focus:cursor:${userId}`;
+}
+
+function loadCursor(userId: string): number {
+  try {
+    if (localStorage.getItem(LAST_USER_KEY) !== userId) return 0;
+    return Number(localStorage.getItem(cursorKey(userId)) ?? 0) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+function saveCursor(userId: string, cursor: number): void {
+  try {
+    localStorage.setItem(LAST_USER_KEY, userId);
+    localStorage.setItem(cursorKey(userId), String(cursor));
+  } catch {
+    // Sync falls back to full snapshots; correctness unaffected.
+  }
 }
 
 async function replaceLocalFromSnapshot(snapshot: Snapshot): Promise<void> {
@@ -349,7 +381,43 @@ async function replaceLocalFromSnapshot(snapshot: Snapshot): Promise<void> {
 async function pullSnapshot(): Promise<void> {
   const res = await fetch("/api/sync/snapshot");
   if (!res.ok) throw new Error(`snapshot failed: ${res.status}`);
-  await replaceLocalFromSnapshot((await res.json()) as Snapshot);
+  const snapshot = (await res.json()) as Snapshot;
+  await replaceLocalFromSnapshot(snapshot);
+  if (currentUser) saveCursor(currentUser.id, snapshot.cursor);
+}
+
+interface Delta {
+  full?: boolean;
+  changes?: RemoteEvent["changes"];
+  cursor: number;
+}
+
+/**
+ * Brings the replica up to date: a cheap "changes since cursor" delta when
+ * possible, the full snapshot otherwise. Cost is proportional to what
+ * changed, not to workspace size.
+ */
+async function pullLatest(): Promise<void> {
+  const uid = currentUser?.id;
+  const since = uid ? loadCursor(uid) : 0;
+  if (!uid || since === 0) {
+    await pullSnapshot();
+    return;
+  }
+  const res = await fetch(`/api/sync/changes?since=${since}`);
+  if (!res.ok) {
+    await pullSnapshot();
+    return;
+  }
+  const delta = (await res.json()) as Delta;
+  if (delta.full || !delta.changes) {
+    await pullSnapshot();
+    return;
+  }
+  if (delta.changes.length > 0) {
+    await applyRemoteEvent({ changes: delta.changes });
+  }
+  saveCursor(uid, delta.cursor);
 }
 
 interface RemoteEvent {
@@ -385,7 +453,19 @@ function startEventStream(): void {
       // Malformed frame — the next boot pull converges regardless.
     }
   };
-  // EventSource reconnects automatically after errors.
+  // EventSource reconnects automatically after errors; anything broadcast
+  // while we were disconnected was missed, so catch up from the cursor.
+  let dropped = false;
+  eventSource.onerror = () => {
+    dropped = true;
+  };
+  eventSource.onopen = () => {
+    if (!dropped) return;
+    dropped = false;
+    void pullLatest().catch(() => {
+      // Server briefly unreachable — the flush retry loop reconverges.
+    });
+  };
 }
 
 /* ------------------------------------------------------ boot sequence */
@@ -421,7 +501,7 @@ export async function initSync(): Promise<SyncStatus> {
   try {
     // Changes queued while the server was down go up before pulling.
     await flush();
-    await pullSnapshot();
+    await pullLatest();
     startEventStream();
     return "ok";
   } catch (err) {

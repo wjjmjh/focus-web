@@ -553,12 +553,44 @@ func (s *server) handleDeleteFile(w http.ResponseWriter, r *http.Request) {
 
 /* ---- sync ---- */
 
+// lockUser serializes a user's sync operations for the transaction's
+// lifetime. This makes the change cursor airtight: no write for this user
+// can commit with a lower sequence number after a reader has computed the
+// cursor, so "changes since cursor" can never skip a row.
+func lockUser(ctx context.Context, tx pgx.Tx, uid string) error {
+	_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 42))", uid)
+	return err
+}
+
+func userCursor(ctx context.Context, tx pgx.Tx, uid string) (int64, error) {
+	var cursor int64
+	err := tx.QueryRow(ctx,
+		"SELECT COALESCE(MAX(seq), 0) FROM records WHERE user_id = $1", uid).Scan(&cursor)
+	return cursor, err
+}
+
 func (s *server) handleSnapshot(w http.ResponseWriter, r *http.Request) {
 	uid, ok := s.requireUser(w, r)
 	if !ok {
 		return
 	}
-	rows, err := s.pool.Query(r.Context(), `
+	ctx := r.Context()
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := lockUser(ctx, tx, uid); err != nil {
+		s.fail(w, err)
+		return
+	}
+	cursor, err := userCursor(ctx, tx, uid)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	rows, err := tx.Query(ctx, `
 		SELECT table_name, (data || jsonb_build_object('_v', version))::text
 		FROM records WHERE user_id = $1 AND NOT deleted`, uid)
 	if err != nil {
@@ -579,7 +611,72 @@ func (s *server) handleSnapshot(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	s.writeJSON(w, http.StatusOK, map[string]any{"tables": tables})
+	s.writeJSON(w, http.StatusOK, map[string]any{"tables": tables, "cursor": cursor})
+}
+
+// handleChanges returns everything that changed for this user after the
+// given cursor — including tombstones, which is how deletions propagate to
+// incremental clients. A cursor from the future (e.g. a rebuilt database)
+// answers full=true so the client falls back to a snapshot.
+func (s *server) handleChanges(w http.ResponseWriter, r *http.Request) {
+	uid, ok := s.requireUser(w, r)
+	if !ok {
+		return
+	}
+	since, err := strconv.ParseInt(r.URL.Query().Get("since"), 10, 64)
+	if err != nil || since < 0 {
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid cursor"})
+		return
+	}
+	ctx := r.Context()
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := lockUser(ctx, tx, uid); err != nil {
+		s.fail(w, err)
+		return
+	}
+	cursor, err := userCursor(ctx, tx, uid)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	if since > cursor {
+		s.writeJSON(w, http.StatusOK, map[string]any{"full": true, "cursor": cursor})
+		return
+	}
+	rows, err := tx.Query(ctx, `
+		SELECT table_name, id, deleted, (data || jsonb_build_object('_v', version))::text
+		FROM records WHERE user_id = $1 AND seq > $2 ORDER BY seq`, uid, since)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	defer rows.Close()
+	changes := []map[string]any{}
+	for rows.Next() {
+		var table, id, data string
+		var deleted bool
+		if err := rows.Scan(&table, &id, &deleted, &data); err != nil {
+			s.fail(w, err)
+			return
+		}
+		if deleted {
+			changes = append(changes, map[string]any{"table": table, "op": "delete", "key": id})
+		} else {
+			changes = append(changes, map[string]any{
+				"table": table, "op": "put", "key": id, "data": json.RawMessage(data),
+			})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.writeJSON(w, http.StatusOK, map[string]any{"changes": changes, "cursor": cursor})
 }
 
 type change struct {
@@ -870,6 +967,10 @@ func (s *server) handlePush(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if err := lockUser(ctx, tx, uid); err != nil {
+		s.fail(w, err)
+		return
+	}
 
 	applied := []appliedRow{}
 	conflicts := []conflictRow{}
@@ -889,8 +990,8 @@ func (s *server) handlePush(w http.ResponseWriter, r *http.Request) {
 			case errors.Is(err, pgx.ErrNoRows):
 				// New row: only accept as version 1.
 				if _, err := tx.Exec(ctx, `
-					INSERT INTO records (user_id, table_name, id, data, version, deleted, updated_at)
-					VALUES ($1, $2, $3, $4, 1, false, now())`,
+					INSERT INTO records (user_id, table_name, id, data, version, deleted, updated_at, seq)
+					VALUES ($1, $2, $3, $4, 1, false, now(), nextval('records_seq'))`,
 					uid, c.Table, c.Key, string(c.Data)); err != nil {
 					s.fail(w, err)
 					return
@@ -916,7 +1017,7 @@ func (s *server) handlePush(w http.ResponseWriter, r *http.Request) {
 				}
 				next := current + 1
 				if _, err := tx.Exec(ctx, `
-					UPDATE records SET data = $4, version = $5, updated_at = now()
+					UPDATE records SET data = $4, version = $5, updated_at = now(), seq = nextval('records_seq')
 					WHERE user_id = $1 AND table_name = $2 AND id = $3`,
 					uid, c.Table, c.Key, string(mergedData), next); err != nil {
 					s.fail(w, err)
@@ -935,7 +1036,7 @@ func (s *server) handlePush(w http.ResponseWriter, r *http.Request) {
 			default:
 				next := current + 1
 				if _, err := tx.Exec(ctx, `
-					UPDATE records SET data = $4, version = $5, updated_at = now()
+					UPDATE records SET data = $4, version = $5, updated_at = now(), seq = nextval('records_seq')
 					WHERE user_id = $1 AND table_name = $2 AND id = $3`,
 					uid, c.Table, c.Key, string(c.Data), next); err != nil {
 					s.fail(w, err)
@@ -950,10 +1051,10 @@ func (s *server) handlePush(w http.ResponseWriter, r *http.Request) {
 		case "delete":
 			// Deletes always win and leave a tombstone.
 			if _, err := tx.Exec(ctx, `
-				INSERT INTO records (user_id, table_name, id, data, version, deleted, updated_at)
-				VALUES ($1, $2, $3, 'null'::jsonb, 1, true, now())
+				INSERT INTO records (user_id, table_name, id, data, version, deleted, updated_at, seq)
+				VALUES ($1, $2, $3, 'null'::jsonb, 1, true, now(), nextval('records_seq'))
 				ON CONFLICT (table_name, id) DO UPDATE
-				SET deleted = true, version = records.version + 1, updated_at = now()`,
+				SET deleted = true, version = records.version + 1, updated_at = now(), seq = nextval('records_seq')`,
 				uid, c.Table, c.Key); err != nil {
 				s.fail(w, err)
 				return
@@ -961,7 +1062,7 @@ func (s *server) handlePush(w http.ResponseWriter, r *http.Request) {
 			events = append(events, map[string]any{"table": c.Table, "op": "delete", "key": c.Key})
 		case "clear":
 			if _, err := tx.Exec(ctx, `
-				UPDATE records SET deleted = true, version = version + 1, updated_at = now()
+				UPDATE records SET deleted = true, version = version + 1, updated_at = now(), seq = nextval('records_seq')
 				WHERE user_id = $1 AND table_name = $2 AND NOT deleted`,
 				uid, c.Table); err != nil {
 				s.fail(w, err)
@@ -1108,10 +1209,10 @@ func repairFocusInvariants(ctx context.Context, tx pgx.Tx, uid string) ([]merged
 		}
 		next := r.version + 1
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO records (user_id, table_name, id, data, version, deleted, updated_at)
-			VALUES ($1, $2, $3, $4, $5, false, now())
+			INSERT INTO records (user_id, table_name, id, data, version, deleted, updated_at, seq)
+			VALUES ($1, $2, $3, $4, $5, false, now(), nextval('records_seq'))
 			ON CONFLICT (table_name, id) DO UPDATE
-			SET data = EXCLUDED.data, version = EXCLUDED.version, updated_at = now()`,
+			SET data = EXCLUDED.data, version = EXCLUDED.version, updated_at = now(), seq = nextval('records_seq')`,
 			uid, table, r.id, string(raw), next); err != nil {
 			return err
 		}
@@ -1251,6 +1352,12 @@ func ensureSchema(ctx context.Context, pool *pgxpool.Pool) error {
 		`ALTER TABLE records ADD COLUMN IF NOT EXISTS version bigint NOT NULL DEFAULT 1`,
 		`ALTER TABLE records ADD COLUMN IF NOT EXISTS deleted boolean NOT NULL DEFAULT false`,
 		`CREATE INDEX IF NOT EXISTS records_user_idx ON records (user_id, table_name)`,
+		// Incremental sync: every accepted write gets a global sequence
+		// number; clients pull "changes since cursor" instead of snapshots.
+		`CREATE SEQUENCE IF NOT EXISTS records_seq`,
+		`ALTER TABLE records ADD COLUMN IF NOT EXISTS seq bigint NOT NULL DEFAULT 0`,
+		`UPDATE records SET seq = nextval('records_seq') WHERE seq = 0`,
+		`CREATE INDEX IF NOT EXISTS records_user_seq_idx ON records (user_id, seq)`,
 	}
 	for _, stmt := range statements {
 		if _, err := pool.Exec(ctx, stmt); err != nil {
@@ -1363,6 +1470,7 @@ func main() {
 	mux.HandleFunc("GET /api/files/{key}", srv.handleGetFile)
 	mux.HandleFunc("DELETE /api/files/{key}", srv.handleDeleteFile)
 	mux.HandleFunc("GET /api/sync/snapshot", srv.handleSnapshot)
+	mux.HandleFunc("GET /api/sync/changes", srv.handleChanges)
 	mux.HandleFunc("POST /api/sync/push", srv.handlePush)
 	mux.HandleFunc("GET /api/sync/events", srv.handleEvents)
 
