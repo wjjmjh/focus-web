@@ -1,8 +1,9 @@
 import { useLiveQuery } from "dexie-react-hooks";
-import { Archive, BarChart3, FolderKanban, Menu, Plus, Settings } from "lucide-react";
+import { Archive, BarChart3, FolderKanban, LogOut, Menu, Plus, Settings } from "lucide-react";
 import { useState } from "react";
 import { Link, NavLink, Outlet, useNavigate } from "react-router-dom";
 import { db } from "../db/database";
+import { getCurrentUser } from "../services/sync";
 import { Confetti } from "../shared/components/Confetti";
 import { useUiStore } from "../store/uiStore";
 import { BackupReminderBanner } from "../features/settings/BackupReminderBanner";
@@ -30,6 +31,7 @@ export function AppShell() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const selectedTaskId = useUiStore((s) => s.selectedTaskId);
   const closeTask = useUiStore((s) => s.closeTask);
+  const user = getCurrentUser();
 
   return (
     <div className="flex h-full flex-col">
@@ -122,11 +124,31 @@ export function AppShell() {
             <button
               type="button"
               onClick={() => setCreating(true)}
-              className="mb-3 mt-1 flex items-center gap-2 rounded-lg px-3 py-1.5 text-sm text-zinc-500 hover:bg-white/5 hover:text-zinc-200"
+              className="mt-1 flex items-center gap-2 rounded-lg px-3 py-1.5 text-sm text-zinc-500 hover:bg-white/5 hover:text-zinc-200"
             >
               <Plus className="h-4 w-4" aria-hidden />
               New project
             </button>
+            {user && (
+              <div className="mb-3 mt-1 flex items-center gap-2 border-t border-edge-soft px-3 pt-2 text-sm text-zinc-500">
+                <span className="truncate" title={user.username}>
+                  {user.username}
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void fetch("/api/auth/logout", { method: "POST" }).finally(() =>
+                      location.reload(),
+                    )
+                  }
+                  aria-label="Sign out"
+                  title="Sign out"
+                  className="ml-auto rounded-lg p-1.5 text-zinc-500 hover:bg-white/5 hover:text-zinc-200"
+                >
+                  <LogOut className="h-4 w-4" />
+                </button>
+              </div>
+            )}
           </div>
         </aside>
         <main className="min-w-0 flex-1 overflow-y-auto">

@@ -1,16 +1,19 @@
 // Focus storage & sync server.
 //
-// Same-origin API in front of the storage backends:
-//   - file bytes  → S3-compatible object storage (SeaweedFS), or Postgres
-//     bytea rows with STORAGE_DRIVER=postgres
-//   - app data    → Postgres "records" table (system of record; the web
-//     client keeps IndexedDB as its local replica and syncs via
-//     /api/sync/snapshot + /api/sync/push)
+//   - accounts & cookie sessions (bcrypt) — every workspace is per-user
+//   - app data     → Postgres "records" (system of record; versioned rows,
+//     tombstoned deletes, compare-and-set pushes — no silent clobbering)
+//   - live updates → per-user SSE hub (/api/sync/events)
+//   - file bytes   → S3-compatible object storage (SeaweedFS), keys
+//     namespaced per user; or Postgres bytea with STORAGE_DRIVER=postgres
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,6 +24,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -30,9 +34,11 @@ import (
 	"github.com/aws/smithy-go"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"golang.org/x/crypto/bcrypt"
 )
 
 var keyPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,200}$`)
+var usernamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]{2,40}$`)
 
 var syncTables = map[string]bool{
 	"projects":       true,
@@ -51,7 +57,6 @@ func env(name, fallback string) string {
 	return fallback
 }
 
-// parseSize understands "200mb", "1gb", "512kb" or plain bytes.
 func parseSize(s string) int64 {
 	s = strings.ToLower(strings.TrimSpace(s))
 	mult := int64(1)
@@ -77,7 +82,6 @@ type storage interface {
 	init(ctx context.Context) error
 	health(ctx context.Context) error
 	save(ctx context.Context, key, mime string, body []byte) error
-	// get returns (mime, reader, found).
 	get(ctx context.Context, key string) (string, io.ReadCloser, bool, error)
 	delete(ctx context.Context, key string) error
 }
@@ -97,9 +101,7 @@ func (p *pgStorage) init(ctx context.Context) error {
 	return err
 }
 
-func (p *pgStorage) health(ctx context.Context) error {
-	return p.pool.Ping(ctx)
-}
+func (p *pgStorage) health(ctx context.Context) error { return p.pool.Ping(ctx) }
 
 func (p *pgStorage) save(ctx context.Context, key, mime string, body []byte) error {
 	_, err := p.pool.Exec(ctx, `
@@ -184,10 +186,7 @@ func (s *s3Storage) health(ctx context.Context) error {
 
 func (s *s3Storage) save(ctx context.Context, key, mime string, body []byte) error {
 	_, err := s.client.PutObject(ctx, &s3.PutObjectInput{
-		Bucket:      &s.bucket,
-		Key:         &key,
-		Body:        bytes.NewReader(body),
-		ContentType: &mime,
+		Bucket: &s.bucket, Key: &key, Body: bytes.NewReader(body), ContentType: &mime,
 	})
 	return err
 }
@@ -212,12 +211,56 @@ func (s *s3Storage) delete(ctx context.Context, key string) error {
 	return err
 }
 
+/* ------------------------------------------------------------ SSE hub */
+
+type hub struct {
+	mu    sync.Mutex
+	conns map[string]map[chan []byte]string // userID -> conn -> clientID
+}
+
+func newHub() *hub {
+	return &hub{conns: map[string]map[chan []byte]string{}}
+}
+
+func (h *hub) subscribe(userID, clientID string) chan []byte {
+	ch := make(chan []byte, 32)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.conns[userID] == nil {
+		h.conns[userID] = map[chan []byte]string{}
+	}
+	h.conns[userID][ch] = clientID
+	return ch
+}
+
+func (h *hub) unsubscribe(userID string, ch chan []byte) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	delete(h.conns[userID], ch)
+}
+
+// broadcast sends to every connection of the user except the originator.
+func (h *hub) broadcast(userID, fromClientID string, payload []byte) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for ch, clientID := range h.conns[userID] {
+		if clientID == fromClientID {
+			continue
+		}
+		select {
+		case ch <- payload:
+		default: // slow consumer; it will re-pull on next boot
+		}
+	}
+}
+
 /* ------------------------------------------------------------- server */
 
 type server struct {
 	pool    *pgxpool.Pool
 	store   storage
 	maxSize int64
+	hub     *hub
 }
 
 func (s *server) writeJSON(w http.ResponseWriter, status int, v any) {
@@ -231,6 +274,171 @@ func (s *server) fail(w http.ResponseWriter, err error) {
 	s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 }
 
+/* ---- auth ---- */
+
+func randomToken() string {
+	b := make([]byte, 32)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func (s *server) setSessionCookie(w http.ResponseWriter, token string) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     "focus_session",
+		Value:    token,
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   60 * 60 * 24 * 90,
+	})
+}
+
+// userID returns the authenticated user id or "".
+func (s *server) userID(r *http.Request) string {
+	c, err := r.Cookie("focus_session")
+	if err != nil || c.Value == "" {
+		return ""
+	}
+	var id string
+	err = s.pool.QueryRow(r.Context(),
+		"SELECT user_id FROM sessions WHERE token = $1", c.Value).Scan(&id)
+	if err != nil {
+		return ""
+	}
+	return id
+}
+
+func (s *server) requireUser(w http.ResponseWriter, r *http.Request) (string, bool) {
+	id := s.userID(r)
+	if id == "" {
+		s.writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "not signed in"})
+		return "", false
+	}
+	return id, true
+}
+
+type credentialsBody struct {
+	Username string `json:"username"`
+	Password string `json:"password"`
+}
+
+func (s *server) readCredentials(w http.ResponseWriter, r *http.Request) (credentialsBody, bool) {
+	var body credentialsBody
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&body); err != nil {
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid body"})
+		return body, false
+	}
+	body.Username = strings.ToLower(strings.TrimSpace(body.Username))
+	if !usernamePattern.MatchString(body.Username) {
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "username must be 2-40 letters, digits, . _ -"})
+		return body, false
+	}
+	if len(body.Password) < 6 {
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "password must be at least 6 characters"})
+		return body, false
+	}
+	return body, true
+}
+
+func (s *server) handleRegister(w http.ResponseWriter, r *http.Request) {
+	body, ok := s.readCredentials(w, r)
+	if !ok {
+		return
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(body.Password), bcrypt.DefaultCost)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	ctx := r.Context()
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var userCount int
+	if err := tx.QueryRow(ctx, "SELECT count(*) FROM users").Scan(&userCount); err != nil {
+		s.fail(w, err)
+		return
+	}
+	var id string
+	err = tx.QueryRow(ctx,
+		"INSERT INTO users (username, password_hash) VALUES ($1, $2) RETURNING id",
+		body.Username, string(hash)).Scan(&id)
+	if err != nil {
+		s.writeJSON(w, http.StatusConflict, map[string]string{"error": "username already taken"})
+		return
+	}
+	// The first account adopts any records from the pre-auth era.
+	if userCount == 0 {
+		if _, err := tx.Exec(ctx, "UPDATE records SET user_id = $1 WHERE user_id IS NULL", id); err != nil {
+			s.fail(w, err)
+			return
+		}
+	}
+	token := randomToken()
+	if _, err := tx.Exec(ctx,
+		"INSERT INTO sessions (token, user_id) VALUES ($1, $2)", token, id); err != nil {
+		s.fail(w, err)
+		return
+	}
+	if err := tx.Commit(ctx); err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.setSessionCookie(w, token)
+	s.writeJSON(w, http.StatusOK, map[string]string{"id": id, "username": body.Username})
+}
+
+func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
+	body, ok := s.readCredentials(w, r)
+	if !ok {
+		return
+	}
+	var id, hash string
+	err := s.pool.QueryRow(r.Context(),
+		"SELECT id, password_hash FROM users WHERE username = $1", body.Username).Scan(&id, &hash)
+	if err != nil || bcrypt.CompareHashAndPassword([]byte(hash), []byte(body.Password)) != nil {
+		s.writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "wrong username or password"})
+		return
+	}
+	token := randomToken()
+	if _, err := s.pool.Exec(r.Context(),
+		"INSERT INTO sessions (token, user_id) VALUES ($1, $2)", token, id); err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.setSessionCookie(w, token)
+	s.writeJSON(w, http.StatusOK, map[string]string{"id": id, "username": body.Username})
+}
+
+func (s *server) handleLogout(w http.ResponseWriter, r *http.Request) {
+	if c, err := r.Cookie("focus_session"); err == nil {
+		_, _ = s.pool.Exec(r.Context(), "DELETE FROM sessions WHERE token = $1", c.Value)
+	}
+	http.SetCookie(w, &http.Cookie{Name: "focus_session", Value: "", Path: "/", MaxAge: -1})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *server) handleMe(w http.ResponseWriter, r *http.Request) {
+	id := s.userID(r)
+	if id == "" {
+		s.writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "not signed in"})
+		return
+	}
+	var username string
+	if err := s.pool.QueryRow(r.Context(),
+		"SELECT username FROM users WHERE id = $1", id).Scan(&username); err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.writeJSON(w, http.StatusOK, map[string]string{"id": id, "username": username})
+}
+
+/* ---- health ---- */
+
 func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	storageOk := s.store.health(ctx) == nil
@@ -243,8 +451,12 @@ func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	if !storageOk {
 		status = http.StatusServiceUnavailable
 	}
-	s.writeJSON(w, status, map[string]any{"ok": storageOk, "storage": storageName, "sync": syncOk})
+	s.writeJSON(w, status, map[string]any{
+		"ok": storageOk, "storage": storageName, "sync": syncOk, "auth": true,
+	})
 }
+
+/* ---- files (per-user namespace) ---- */
 
 func (s *server) fileKey(w http.ResponseWriter, r *http.Request) (string, bool) {
 	key := r.PathValue("key")
@@ -256,6 +468,10 @@ func (s *server) fileKey(w http.ResponseWriter, r *http.Request) (string, bool) 
 }
 
 func (s *server) handlePutFile(w http.ResponseWriter, r *http.Request) {
+	uid, ok := s.requireUser(w, r)
+	if !ok {
+		return
+	}
 	key, ok := s.fileKey(w, r)
 	if !ok {
 		return
@@ -278,7 +494,7 @@ func (s *server) handlePutFile(w http.ResponseWriter, r *http.Request) {
 	if mime == "" {
 		mime = "application/octet-stream"
 	}
-	if err := s.store.save(r.Context(), key, mime, body); err != nil {
+	if err := s.store.save(r.Context(), uid+"/"+key, mime, body); err != nil {
 		s.fail(w, err)
 		return
 	}
@@ -286,14 +502,26 @@ func (s *server) handlePutFile(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) handleGetFile(w http.ResponseWriter, r *http.Request) {
+	uid, ok := s.requireUser(w, r)
+	if !ok {
+		return
+	}
 	key, ok := s.fileKey(w, r)
 	if !ok {
 		return
 	}
-	mime, body, found, err := s.store.get(r.Context(), key)
+	mime, body, found, err := s.store.get(r.Context(), uid+"/"+key)
 	if err != nil {
 		s.fail(w, err)
 		return
+	}
+	if !found {
+		// Files uploaded before accounts existed live at the bare key.
+		mime, body, found, err = s.store.get(r.Context(), key)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
 	}
 	if !found {
 		s.writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
@@ -306,19 +534,32 @@ func (s *server) handleGetFile(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) handleDeleteFile(w http.ResponseWriter, r *http.Request) {
+	uid, ok := s.requireUser(w, r)
+	if !ok {
+		return
+	}
 	key, ok := s.fileKey(w, r)
 	if !ok {
 		return
 	}
-	if err := s.store.delete(r.Context(), key); err != nil {
+	if err := s.store.delete(r.Context(), uid+"/"+key); err != nil {
 		s.fail(w, err)
 		return
 	}
+	_ = s.store.delete(r.Context(), key) // legacy pre-auth location
 	w.WriteHeader(http.StatusNoContent)
 }
 
+/* ---- sync ---- */
+
 func (s *server) handleSnapshot(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.pool.Query(r.Context(), "SELECT table_name, data::text FROM records")
+	uid, ok := s.requireUser(w, r)
+	if !ok {
+		return
+	}
+	rows, err := s.pool.Query(r.Context(), `
+		SELECT table_name, (data || jsonb_build_object('_v', version))::text
+		FROM records WHERE user_id = $1 AND NOT deleted`, uid)
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -341,10 +582,11 @@ func (s *server) handleSnapshot(w http.ResponseWriter, r *http.Request) {
 }
 
 type change struct {
-	Table string          `json:"table"`
-	Op    string          `json:"op"`
-	Key   string          `json:"key"`
-	Data  json.RawMessage `json:"data"`
+	Table       string          `json:"table"`
+	Op          string          `json:"op"`
+	Key         string          `json:"key"`
+	Data        json.RawMessage `json:"data"`
+	BaseVersion int64           `json:"baseVersion"`
 }
 
 func validChange(c change) bool {
@@ -362,12 +604,104 @@ func validChange(c change) bool {
 	return false
 }
 
-func (s *server) handlePush(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Changes []change `json:"changes"`
+type appliedRow struct {
+	Table   string `json:"table"`
+	Key     string `json:"key"`
+	Version int64  `json:"version"`
+}
+
+type conflictRow struct {
+	Table string `json:"table"`
+	Key   string `json:"key"`
+}
+
+type mergedRow struct {
+	Table   string          `json:"table"`
+	Key     string          `json:"key"`
+	Version int64           `json:"version"`
+	Data    json.RawMessage `json:"data"`
+}
+
+// Tables reconciled with a per-field LWW map instead of whole-row CAS.
+var lwwTables = map[string]bool{"tasks": true}
+
+func fieldClocks(obj map[string]any) map[string]float64 {
+	clocks := map[string]float64{}
+	raw, ok := obj["_f"].(map[string]any)
+	if !ok {
+		return clocks
 	}
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 50<<20))
-	if err := decoder.Decode(&body); err != nil || body.Changes == nil || len(body.Changes) > 10_000 {
+	for field, v := range raw {
+		if t, ok := v.(float64); ok {
+			clocks[field] = t
+		}
+	}
+	return clocks
+}
+
+// mergeLWW combines two versions of a row field-by-field: for each field,
+// the side whose per-field clock is newer wins. Ties keep the server value.
+func mergeLWW(serverData, clientData json.RawMessage) (json.RawMessage, error) {
+	var serverObj, clientObj map[string]any
+	if err := json.Unmarshal(serverData, &serverObj); err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(clientData, &clientObj); err != nil {
+		return nil, err
+	}
+	serverClocks := fieldClocks(serverObj)
+	clientClocks := fieldClocks(clientObj)
+
+	fields := map[string]bool{}
+	for f := range serverObj {
+		fields[f] = true
+	}
+	for f := range clientObj {
+		fields[f] = true
+	}
+	for f := range serverClocks {
+		fields[f] = true
+	}
+	for f := range clientClocks {
+		fields[f] = true
+	}
+	delete(fields, "_f")
+	delete(fields, "_v")
+
+	merged := map[string]any{}
+	mergedClocks := map[string]any{}
+	for f := range fields {
+		st, ct := serverClocks[f], clientClocks[f]
+		src := serverObj
+		if ct > st {
+			src = clientObj
+		}
+		if v, ok := src[f]; ok {
+			merged[f] = v
+		}
+		// A field absent from the winner stays absent (field deletion),
+		// but its clock is kept so the deletion itself wins later merges.
+		if st > ct {
+			mergedClocks[f] = st
+		} else {
+			mergedClocks[f] = ct
+		}
+	}
+	merged["_f"] = mergedClocks
+	return json.Marshal(merged)
+}
+
+func (s *server) handlePush(w http.ResponseWriter, r *http.Request) {
+	uid, ok := s.requireUser(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		ClientID string   `json:"clientId"`
+		Changes  []change `json:"changes"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 50<<20)).Decode(&body); err != nil ||
+		body.Changes == nil || len(body.Changes) > 10_000 {
 		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid changes"})
 		return
 	}
@@ -384,46 +718,207 @@ func (s *server) handlePush(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+
+	applied := []appliedRow{}
+	conflicts := []conflictRow{}
+	merged := []mergedRow{}
+	events := []map[string]any{}
+
 	for _, c := range body.Changes {
 		switch c.Op {
 		case "put":
-			_, err = tx.Exec(ctx, `
-				INSERT INTO records (table_name, id, data, updated_at) VALUES ($1, $2, $3, now())
-				ON CONFLICT (table_name, id) DO UPDATE SET data = EXCLUDED.data, updated_at = now()`,
-				c.Table, c.Key, string(c.Data))
+			var current int64
+			var deleted bool
+			var serverData []byte
+			err := tx.QueryRow(ctx,
+				"SELECT version, deleted, data FROM records WHERE user_id = $1 AND table_name = $2 AND id = $3",
+				uid, c.Table, c.Key).Scan(&current, &deleted, &serverData)
+			switch {
+			case errors.Is(err, pgx.ErrNoRows):
+				// New row: only accept as version 1.
+				if _, err := tx.Exec(ctx, `
+					INSERT INTO records (user_id, table_name, id, data, version, deleted, updated_at)
+					VALUES ($1, $2, $3, $4, 1, false, now())`,
+					uid, c.Table, c.Key, string(c.Data)); err != nil {
+					s.fail(w, err)
+					return
+				}
+				applied = append(applied, appliedRow{c.Table, c.Key, 1})
+				events = append(events, map[string]any{
+					"table": c.Table, "op": "put", "key": c.Key,
+					"data": withVersion(c.Data, 1),
+				})
+			case err != nil:
+				s.fail(w, err)
+				return
+			case deleted:
+				// Tombstone wins: no resurrection.
+				conflicts = append(conflicts, conflictRow{c.Table, c.Key})
+			case c.BaseVersion != current && lwwTables[c.Table]:
+				// Concurrent edit on an LWW table: merge field-by-field —
+				// both writers' non-overlapping changes survive.
+				mergedData, err := mergeLWW(serverData, c.Data)
+				if err != nil {
+					s.fail(w, err)
+					return
+				}
+				next := current + 1
+				if _, err := tx.Exec(ctx, `
+					UPDATE records SET data = $4, version = $5, updated_at = now()
+					WHERE user_id = $1 AND table_name = $2 AND id = $3`,
+					uid, c.Table, c.Key, string(mergedData), next); err != nil {
+					s.fail(w, err)
+					return
+				}
+				withV := withVersion(mergedData, next)
+				merged = append(merged, mergedRow{c.Table, c.Key, next, withV})
+				events = append(events, map[string]any{
+					"table": c.Table, "op": "put", "key": c.Key, "data": withV,
+				})
+			case c.BaseVersion != current:
+				// Stale write on a CAS table: the server state wins; the
+				// client re-pulls and converges. Nothing is silently
+				// overwritten.
+				conflicts = append(conflicts, conflictRow{c.Table, c.Key})
+			default:
+				next := current + 1
+				if _, err := tx.Exec(ctx, `
+					UPDATE records SET data = $4, version = $5, updated_at = now()
+					WHERE user_id = $1 AND table_name = $2 AND id = $3`,
+					uid, c.Table, c.Key, string(c.Data), next); err != nil {
+					s.fail(w, err)
+					return
+				}
+				applied = append(applied, appliedRow{c.Table, c.Key, next})
+				events = append(events, map[string]any{
+					"table": c.Table, "op": "put", "key": c.Key,
+					"data": withVersion(c.Data, next),
+				})
+			}
 		case "delete":
-			_, err = tx.Exec(ctx, "DELETE FROM records WHERE table_name = $1 AND id = $2", c.Table, c.Key)
+			// Deletes always win and leave a tombstone.
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO records (user_id, table_name, id, data, version, deleted, updated_at)
+				VALUES ($1, $2, $3, 'null'::jsonb, 1, true, now())
+				ON CONFLICT (table_name, id) DO UPDATE
+				SET deleted = true, version = records.version + 1, updated_at = now()`,
+				uid, c.Table, c.Key); err != nil {
+				s.fail(w, err)
+				return
+			}
+			events = append(events, map[string]any{"table": c.Table, "op": "delete", "key": c.Key})
 		case "clear":
-			_, err = tx.Exec(ctx, "DELETE FROM records WHERE table_name = $1", c.Table)
-		}
-		if err != nil {
-			s.fail(w, err)
-			return
+			if _, err := tx.Exec(ctx, `
+				UPDATE records SET deleted = true, version = version + 1, updated_at = now()
+				WHERE user_id = $1 AND table_name = $2 AND NOT deleted`,
+				uid, c.Table); err != nil {
+				s.fail(w, err)
+				return
+			}
+			events = append(events, map[string]any{"table": c.Table, "op": "clear"})
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		s.fail(w, err)
 		return
 	}
-	w.WriteHeader(http.StatusNoContent)
+
+	if len(events) > 0 {
+		payload, _ := json.Marshal(map[string]any{"changes": events})
+		s.hub.broadcast(uid, body.ClientID, payload)
+	}
+	s.writeJSON(w, http.StatusOK, map[string]any{
+		"applied": applied, "conflicts": conflicts, "merged": merged,
+	})
+}
+
+func withVersion(data json.RawMessage, version int64) json.RawMessage {
+	var obj map[string]any
+	if err := json.Unmarshal(data, &obj); err != nil {
+		return data
+	}
+	obj["_v"] = version
+	out, err := json.Marshal(obj)
+	if err != nil {
+		return data
+	}
+	return out
+}
+
+func (s *server) handleEvents(w http.ResponseWriter, r *http.Request) {
+	uid, ok := s.requireUser(w, r)
+	if !ok {
+		return
+	}
+	flusher, canFlush := w.(http.Flusher)
+	if !canFlush {
+		s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "streaming unsupported"})
+		return
+	}
+	clientID := r.URL.Query().Get("client")
+	ch := s.hub.subscribe(uid, clientID)
+	defer s.hub.unsubscribe(uid, ch)
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.WriteHeader(http.StatusOK)
+	fmt.Fprint(w, ": connected\n\n")
+	flusher.Flush()
+
+	heartbeat := time.NewTicker(25 * time.Second)
+	defer heartbeat.Stop()
+	writer := bufio.NewWriter(w)
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-heartbeat.C:
+			fmt.Fprint(w, ": ping\n\n")
+			flusher.Flush()
+		case payload := <-ch:
+			fmt.Fprintf(writer, "data: %s\n\n", payload)
+			_ = writer.Flush()
+			flusher.Flush()
+		}
+	}
 }
 
 /* ---------------------------------------------------------------- boot */
 
-func ensureSyncSchema(ctx context.Context, pool *pgxpool.Pool) error {
-	_, err := pool.Exec(ctx, `
-		CREATE TABLE IF NOT EXISTS records (
+func ensureSchema(ctx context.Context, pool *pgxpool.Pool) error {
+	statements := []string{
+		`CREATE TABLE IF NOT EXISTS users (
+			id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+			username      text UNIQUE NOT NULL,
+			password_hash text NOT NULL,
+			created_at    timestamptz NOT NULL DEFAULT now()
+		)`,
+		`CREATE TABLE IF NOT EXISTS sessions (
+			token      text PRIMARY KEY,
+			user_id    uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			created_at timestamptz NOT NULL DEFAULT now()
+		)`,
+		`CREATE TABLE IF NOT EXISTS records (
 			table_name text NOT NULL,
 			id         text NOT NULL,
 			data       jsonb NOT NULL,
 			updated_at timestamptz NOT NULL DEFAULT now(),
 			PRIMARY KEY (table_name, id)
-		)`)
-	return err
+		)`,
+		`ALTER TABLE records ADD COLUMN IF NOT EXISTS user_id uuid`,
+		`ALTER TABLE records ADD COLUMN IF NOT EXISTS version bigint NOT NULL DEFAULT 1`,
+		`ALTER TABLE records ADD COLUMN IF NOT EXISTS deleted boolean NOT NULL DEFAULT false`,
+		`CREATE INDEX IF NOT EXISTS records_user_idx ON records (user_id, table_name)`,
+	}
+	for _, stmt := range statements {
+		if _, err := pool.Exec(ctx, stmt); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
-// Any file bytes previously stored in Postgres move to object storage on
-// boot, so existing workspaces upgrade transparently.
 func migratePostgresFiles(ctx context.Context, pool *pgxpool.Pool, store storage) error {
 	var exists bool
 	err := pool.QueryRow(ctx,
@@ -496,20 +991,19 @@ func main() {
 		store = &pgStorage{pool: pool}
 	}
 
-	// Dependencies may still be starting (docker compose); retry briefly.
 	for attempt := 1; ; attempt++ {
 		err = store.init(ctx)
+		if err == nil {
+			err = ensureSchema(ctx, pool)
+		}
 		if err == nil {
 			break
 		}
 		if attempt >= 30 {
-			log.Fatalf("[focus-server] storage init failed: %v", err)
+			log.Fatalf("[focus-server] init failed: %v", err)
 		}
-		log.Printf("[focus-server] waiting for storage backend (%d/30)...", attempt)
+		log.Printf("[focus-server] waiting for backends (%d/30)...", attempt)
 		time.Sleep(time.Second)
-	}
-	if err := ensureSyncSchema(ctx, pool); err != nil {
-		log.Printf("[focus-server] sync schema unavailable: %v", err)
 	}
 	if store.name() == "s3" {
 		if err := migratePostgresFiles(ctx, pool, store); err != nil {
@@ -517,16 +1011,21 @@ func main() {
 		}
 	}
 
-	srv := &server{pool: pool, store: store, maxSize: maxSize}
+	srv := &server{pool: pool, store: store, maxSize: maxSize, hub: newHub()}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", srv.handleHealth)
+	mux.HandleFunc("POST /api/auth/register", srv.handleRegister)
+	mux.HandleFunc("POST /api/auth/login", srv.handleLogin)
+	mux.HandleFunc("POST /api/auth/logout", srv.handleLogout)
+	mux.HandleFunc("GET /api/me", srv.handleMe)
 	mux.HandleFunc("PUT /api/files/{key}", srv.handlePutFile)
 	mux.HandleFunc("GET /api/files/{key}", srv.handleGetFile)
 	mux.HandleFunc("DELETE /api/files/{key}", srv.handleDeleteFile)
 	mux.HandleFunc("GET /api/sync/snapshot", srv.handleSnapshot)
 	mux.HandleFunc("POST /api/sync/push", srv.handlePush)
+	mux.HandleFunc("GET /api/sync/events", srv.handleEvents)
 
-	log.Printf("[focus-server] file storage & sync API listening on :%s (driver: %s)", port, store.name())
+	log.Printf("[focus-server] multi-user API listening on :%s (driver: %s)", port, store.name())
 	if err := http.ListenAndServe(fmt.Sprintf(":%s", port), mux); err != nil {
 		log.Fatal(err)
 	}

@@ -3,16 +3,16 @@ import { db } from "../db/database";
 
 /**
  * Sync engine: IndexedDB is the fast local replica, PostgreSQL (behind the
- * API) is the durable system of record.
+ * API) is the durable, per-user system of record.
  *
  *  - A Dexie DBCore middleware records every committed local mutation into a
- *    persistent outbox (localStorage), which is pushed to the server.
- *  - On boot, pending outbox entries are pushed first, then the server
- *    snapshot replaces the local replica (so deletions and edits made from
- *    other browsers propagate).
- *  - First boot against an empty server seeds it from the local workspace.
- *  - Without a reachable server the app stays fully local — no behavior
- *    change, the outbox simply waits.
+ *    persistent outbox pushed to the server. Each row carries a server
+ *    version (`_v`); pushes are compare-and-set, so concurrent edits from
+ *    another device/window are never silently overwritten — conflicts drop
+ *    the stale write and re-pull server truth.
+ *  - Deletes tombstone server-side, so a late edit cannot resurrect a row.
+ *  - An SSE stream applies other windows'/devices' changes live.
+ *  - On boot the server snapshot replaces the local replica outright.
  */
 
 const SYNCED_TABLES = [
@@ -31,11 +31,60 @@ const NO_SYNC_KEY = "focus:no-sync";
 const RETRY_MS = 30_000;
 const PUSH_BATCH = 500;
 
+/** Identifies this window to the SSE hub so it never echoes its own pushes. */
+const CLIENT_ID = crypto.randomUUID();
+
+/**
+ * Tables merged per-field (LWW map) instead of whole-row CAS: concurrent
+ * edits to different fields of the same row both survive.
+ */
+const LWW_TABLES = new Set(["tasks"]);
+
+/** Lamport-ish clock: wall time, monotonic within this window. */
+let hlcLast = 0;
+function hlcNow(): number {
+  hlcLast = Math.max(Date.now(), hlcLast + 1);
+  return hlcLast;
+}
+
+/**
+ * Stamps `next._f[field]` for every field that differs from the prior
+ * replica row, so the server can merge by newest-writer-per-field.
+ */
+function stampFieldClocks(
+  prior: Record<string, unknown> | undefined,
+  next: Record<string, unknown>,
+): void {
+  const clocks: Record<string, number> = {
+    ...((prior?._f as Record<string, number> | undefined) ?? {}),
+  };
+  const fields = new Set([...Object.keys(prior ?? {}), ...Object.keys(next)]);
+  fields.delete("_f");
+  fields.delete("_v");
+  for (const field of fields) {
+    const before = prior ? JSON.stringify(prior[field]) : undefined;
+    const after = JSON.stringify(next[field]);
+    if (!prior || before !== after) clocks[field] = hlcNow();
+  }
+  next._f = clocks;
+}
+
 interface Change {
   table: string;
   op: "put" | "delete" | "clear";
   key?: string;
   data?: unknown;
+  baseVersion?: number;
+}
+
+export interface CurrentUser {
+  id: string;
+  username: string;
+}
+
+let currentUser: CurrentUser | undefined;
+export function getCurrentUser(): CurrentUser | undefined {
+  return currentUser;
 }
 
 let serverAvailable = false;
@@ -75,20 +124,85 @@ function enqueue(changes: Change[]): void {
   void flush();
 }
 
+/** Collapses repeated ops on the same row so a batch holds one op per key. */
+function coalesce(changes: Change[]): Change[] {
+  const out: (Change | null)[] = [];
+  const index = new Map<string, number>();
+  for (let c of changes) {
+    if (c.op === "clear") {
+      for (const [k, i] of [...index]) {
+        if (k.startsWith(`${c.table}|`)) {
+          out[i] = null;
+          index.delete(k);
+        }
+      }
+      out.push(c);
+      continue;
+    }
+    const k = `${c.table}|${c.key}`;
+    const prev = index.get(k);
+    if (prev !== undefined) {
+      // Keep the first op's base version — the row's server version hasn't
+      // changed between the local edits being merged here.
+      const prevChange = out[prev];
+      if (c.op === "put" && prevChange?.op === "put") {
+        c = { ...c, baseVersion: prevChange.baseVersion };
+      }
+      out[prev] = null;
+    }
+    index.set(k, out.length);
+    out.push(c);
+  }
+  return out.filter((c): c is Change => c !== null);
+}
+
+interface PushResult {
+  applied: { table: string; key: string; version: number }[];
+  conflicts: { table: string; key: string }[];
+  /** Rows the server field-merged; the replica adopts the merged result. */
+  merged?: { table: string; key: string; version: number; data: unknown }[];
+}
+
 async function flush(): Promise<void> {
   if (flushing || !serverAvailable || outbox.length === 0) return;
   flushing = true;
   try {
+    const compact = coalesce(outbox);
+    outbox.length = 0;
+    outbox.push(...compact);
+    saveOutbox();
+
+    let hadConflicts = false;
     while (outbox.length > 0) {
       const batch = outbox.slice(0, PUSH_BATCH);
       const res = await fetch("/api/sync/push", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ changes: batch }),
+        body: JSON.stringify({ clientId: CLIENT_ID, changes: batch }),
       });
       if (!res.ok) throw new Error(`push failed: ${res.status}`);
+      const result = (await res.json()) as PushResult;
       outbox.splice(0, batch.length);
       saveOutbox();
+
+      // Applied rows got a new server version; record it locally so the
+      // next edit of the same row carries the right base version.
+      applyingRemote = true;
+      try {
+        for (const row of result.applied) {
+          await db.table(row.table).update(row.key, { _v: row.version });
+        }
+        for (const row of result.merged ?? []) {
+          await db.table(row.table).put(row.data);
+        }
+      } finally {
+        applyingRemote = false;
+      }
+      if (result.conflicts.length > 0) hadConflicts = true;
+    }
+    if (hadConflicts) {
+      // Stale writes were dropped in favor of server state — converge.
+      await pullSnapshot();
     }
   } catch {
     if (retryTimer === undefined) {
@@ -104,7 +218,6 @@ async function flush(): Promise<void> {
 
 /* ------------------------------------------------- outbox middleware */
 
-/** Changes per native transaction, flushed to the outbox on commit. */
 const txChanges = new WeakMap<object, Change[]>();
 
 function recordOnCommit(trans: object, changes: Change[]): void {
@@ -122,12 +235,16 @@ function recordOnCommit(trans: object, changes: Change[]): void {
 
 function changesFor(table: string, keyPath: string, req: DBCoreMutateRequest): Change[] {
   if (req.type === "add" || req.type === "put") {
-    return req.values.map((v) => ({
-      table,
-      op: "put" as const,
-      key: String((v as Record<string, unknown>)[keyPath]),
-      data: v,
-    }));
+    return req.values.map((v) => {
+      const row = v as Record<string, unknown>;
+      return {
+        table,
+        op: "put" as const,
+        key: String(row[keyPath]),
+        data: v,
+        baseVersion: Number(row._v ?? 0),
+      };
+    });
   }
   if (req.type === "delete") {
     return req.keys.map((k) => ({ table, op: "delete" as const, key: String(k) }));
@@ -149,8 +266,26 @@ const outboxMiddleware: Middleware<DBCore> = {
         return {
           ...table,
           mutate(req) {
+            const active = !applyingRemote && !syncDisabled();
+            // LWW tables: stamp per-field clocks against the prior row
+            // before the write lands, so both replica and server carry them.
+            if (active && LWW_TABLES.has(name) && (req.type === "add" || req.type === "put")) {
+              const keys = req.values.map((v) => (v as Record<string, unknown>)[keyPath]);
+              return table.getMany({ trans: req.trans, keys }).then((priors) => {
+                req.values.forEach((v, i) =>
+                  stampFieldClocks(
+                    priors[i] as Record<string, unknown> | undefined,
+                    v as Record<string, unknown>,
+                  ),
+                );
+                return table.mutate(req).then((res) => {
+                  recordOnCommit(req.trans, changesFor(name, keyPath, req));
+                  return res;
+                });
+              });
+            }
             return table.mutate(req).then((res) => {
-              if (!applyingRemote && !syncDisabled()) {
+              if (active) {
                 recordOnCommit(req.trans, changesFor(name, keyPath, req));
               }
               return res;
@@ -164,30 +299,10 @@ const outboxMiddleware: Middleware<DBCore> = {
 
 db.use(outboxMiddleware);
 
-/* ------------------------------------------------------ boot sequence */
+/* ---------------------------------------------------- remote applies */
 
 interface Snapshot {
   tables: Record<string, unknown[]>;
-}
-
-async function localHasData(): Promise<boolean> {
-  for (const name of ["projects", "tasks"]) {
-    if ((await db.table(name).count()) > 0) return true;
-  }
-  return false;
-}
-
-async function seedServerFromLocal(): Promise<void> {
-  const changes: Change[] = [];
-  for (const name of SYNCED_TABLES) {
-    const keyPath = name === "settings" ? "key" : "id";
-    const rows = (await db.table(name).toArray()) as Record<string, unknown>[];
-    for (const row of rows) {
-      changes.push({ table: name, op: "put", key: String(row[keyPath]), data: row });
-    }
-  }
-  enqueue(changes);
-  await flush();
 }
 
 async function replaceLocalFromSnapshot(snapshot: Snapshot): Promise<void> {
@@ -209,12 +324,56 @@ async function replaceLocalFromSnapshot(snapshot: Snapshot): Promise<void> {
   }
 }
 
-export type SyncStatus = "ok" | "offline" | "disabled";
+async function pullSnapshot(): Promise<void> {
+  const res = await fetch("/api/sync/snapshot");
+  if (!res.ok) throw new Error(`snapshot failed: ${res.status}`);
+  await replaceLocalFromSnapshot((await res.json()) as Snapshot);
+}
+
+interface RemoteEvent {
+  changes: { table: string; op: "put" | "delete" | "clear"; key?: string; data?: unknown }[];
+}
+
+async function applyRemoteEvent(event: RemoteEvent): Promise<void> {
+  applyingRemote = true;
+  try {
+    for (const c of event.changes) {
+      if (!SYNCED.has(c.table)) continue;
+      const table = db.table(c.table);
+      if (c.op === "put" && c.data) await table.put(c.data);
+      else if (c.op === "delete" && c.key !== undefined) await table.delete(c.key);
+      else if (c.op === "clear") await table.clear();
+    }
+  } finally {
+    applyingRemote = false;
+  }
+}
+
+let eventSource: EventSource | undefined;
+
+/** Live updates from other windows/devices of the same user. */
+function startEventStream(): void {
+  if (eventSource) return;
+  eventSource = new EventSource(`/api/sync/events?client=${CLIENT_ID}`);
+  eventSource.onmessage = (msg) => {
+    try {
+      const event = JSON.parse(msg.data) as RemoteEvent;
+      void applyRemoteEvent(event);
+    } catch {
+      // Malformed frame — the next boot pull converges regardless.
+    }
+  };
+  // EventSource reconnects automatically after errors.
+}
+
+/* ------------------------------------------------------ boot sequence */
+
+export type SyncStatus = "ok" | "offline" | "unauthenticated" | "disabled";
 
 /**
  * Runs before first render. The backend is required: "offline" blocks the
- * app with a server-unreachable screen. "disabled" is a test-only escape
- * hatch (e2e sets the no-sync flag so tests never touch real data).
+ * app, "unauthenticated" shows the sign-in screen. "disabled" is the
+ * test-only escape hatch (e2e sets the no-sync flag).
  */
 export async function initSync(): Promise<SyncStatus> {
   if (syncDisabled()) return "disabled";
@@ -223,25 +382,25 @@ export async function initSync(): Promise<SyncStatus> {
     if (!res.ok) return "offline";
     const health = (await res.json()) as { sync?: boolean };
     if (!health.sync) return "offline";
-    serverAvailable = true;
   } catch {
     return "offline";
   }
 
   try {
+    const me = await fetch("/api/me");
+    if (me.status === 401) return "unauthenticated";
+    if (!me.ok) return "offline";
+    currentUser = (await me.json()) as CurrentUser;
+  } catch {
+    return "offline";
+  }
+
+  serverAvailable = true;
+  try {
     // Changes queued while the server was down go up before pulling.
     await flush();
-
-    const res = await fetch("/api/sync/snapshot");
-    if (!res.ok) return "offline";
-    const snapshot = (await res.json()) as Snapshot;
-    const serverEmpty = SYNCED_TABLES.every((n) => (snapshot.tables[n] ?? []).length === 0);
-
-    if (serverEmpty) {
-      if (await localHasData()) await seedServerFromLocal();
-      return "ok";
-    }
-    await replaceLocalFromSnapshot(snapshot);
+    await pullSnapshot();
+    startEventStream();
     return "ok";
   } catch (err) {
     console.error("[focus-sync] initial sync failed:", err);

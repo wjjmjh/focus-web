@@ -4,6 +4,16 @@ A local-first Kanban and focus-tracking app. Tasks move Backlog → Ready → Fo
 
 ## Architecture
 
+Deep dive on data flow and conflict handling: [docs/SYNC.md](docs/SYNC.md).
+
+Multi-user: accounts with cookie sessions (bcrypt), per-user workspaces.
+Rows are versioned server-side; pushes are compare-and-set so concurrent
+edits from another device conflict instead of silently clobbering (the
+stale write is dropped and the client re-pulls). Deletes tombstone, so a
+late edit can never resurrect a row. Signed-in clients hold an SSE stream
+(`/api/sync/events`) and apply each other's changes live. The first
+account ever registered adopts any pre-auth records.
+
 - **Web app**: React 19 + TypeScript + Vite + Tailwind. Task/project data lives in IndexedDB (Dexie) on the device.
 - **API server** (`server/`): Go (stdlib `net/http` + pgx + AWS S3 SDK), compiled to a single static binary in a ~15 MB Alpine image. A thin same-origin boundary — `/api/files/:key` for file bytes, `/api/sync/*` for data sync; no storage credentials ever reach the browser.
 - **Object storage**: SeaweedFS (Apache-2.0, S3-compatible) holds the uploaded attachment/media bytes. The server talks plain S3, so the backend can be swapped for AWS S3, Cloudflare R2, or Garage by changing `S3_ENDPOINT`. Postgres is part of the stack for relational data; setting `STORAGE_DRIVER=postgres` stores file bytes as `bytea` rows instead (small deployments only — DB blobs bloat backups and buffer whole files in memory).
@@ -31,9 +41,8 @@ npm run dev                   # Vite dev server on :5199, proxies /api → :3001
 
 The `desktop/` directory wraps the built web app in an Electron shell: an
 internal loopback server hosts the bundle and proxies `/api` to the local
-backend stack (`:3001`), so sync and server-side files work when
-`docker compose` is up and the app falls back to fully-local storage when
-it is not.
+backend stack (`:3001`). Like the web app, it requires the backend — if the
+stack is down it shows the server-unreachable screen until you retry.
 
 ```bash
 npx vite build                       # build the web bundle first
