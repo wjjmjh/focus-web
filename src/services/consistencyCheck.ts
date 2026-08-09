@@ -1,0 +1,104 @@
+import { db } from "../db/database";
+import { nowIso } from "../shared/utils/time";
+import { openSession } from "./focusService";
+
+/**
+ * Startup invariant check and repair:
+ *  - every non-archived task with status "focus" has exactly one open session
+ *  - every open FocusSession belongs to a non-archived focused task
+ *  - archived tasks are never focused
+ *  - done tasks have completedAt
+ */
+export async function runConsistencyCheck(): Promise<string[]> {
+  const repairs: string[] = [];
+  await db.transaction("rw", [db.tasks, db.focusSessions], async () => {
+    const now = nowIso();
+    const closeSession = async (id: string, startedAt: string) => {
+      await db.focusSessions.update(id, {
+        endedAt: now,
+        durationMs: Math.max(0, Date.parse(now) - Date.parse(startedAt)),
+      });
+    };
+
+    // Archived tasks can never be focused.
+    const archivedFocused = await db.tasks
+      .where("status")
+      .equals("focus")
+      .filter((t) => t.archivedAt !== undefined)
+      .toArray();
+    for (const t of archivedFocused) {
+      await db.tasks.update(t.id, { status: "done", completedAt: t.completedAt ?? now });
+      repairs.push(`Archived task "${t.title}" was marked as focused; moved to done.`);
+    }
+
+    const focusedTasks = await db.tasks
+      .where("status")
+      .equals("focus")
+      .filter((t) => t.archivedAt === undefined)
+      .toArray();
+    const focusedIds = new Set(focusedTasks.map((t) => t.id));
+
+    // Group open sessions by task.
+    const openSessions = await db.focusSessions.filter((s) => s.endedAt === undefined).toArray();
+    const openByTask = new Map<string, typeof openSessions>();
+    for (const s of openSessions) {
+      const list = openByTask.get(s.taskId) ?? [];
+      list.push(s);
+      openByTask.set(s.taskId, list);
+    }
+
+    const pausedIds = new Set(focusedTasks.filter((t) => t.focusPaused).map((t) => t.id));
+
+    for (const [taskId, sessions] of openByTask) {
+      // Sessions whose task is not focused (or gone) must be closed.
+      if (!focusedIds.has(taskId)) {
+        for (const s of sessions) {
+          await closeSession(s.id, s.startedAt);
+        }
+        repairs.push("Closed an orphaned focus session with no matching focused task.");
+        continue;
+      }
+      // A paused focus never has a running session.
+      if (pausedIds.has(taskId)) {
+        for (const s of sessions) {
+          await closeSession(s.id, s.startedAt);
+        }
+        repairs.push("Closed a running session on a paused focus task.");
+        continue;
+      }
+      // At most one open session per task — keep the most recently started.
+      if (sessions.length > 1) {
+        sessions.sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
+        for (const s of sessions.slice(1)) {
+          await closeSession(s.id, s.startedAt);
+        }
+        repairs.push(`Closed ${sessions.length - 1} duplicate open focus session(s).`);
+      }
+    }
+
+    // Focused tasks without a running session get one reopened — unless the
+    // user paused them on purpose.
+    for (const task of focusedTasks) {
+      if (!openByTask.has(task.id) && !task.focusPaused) {
+        await openSession(task);
+        repairs.push(`Reopened a focus session for "${task.title}".`);
+      }
+    }
+
+    // Done tasks need a completion date.
+    const doneWithout = await db.tasks
+      .where("status")
+      .equals("done")
+      .filter((t) => t.completedAt === undefined)
+      .toArray();
+    for (const t of doneWithout) {
+      await db.tasks.update(t.id, { completedAt: t.updatedAt });
+      repairs.push(`Done task "${t.title}" had no completion date; used its last update time.`);
+    }
+  });
+
+  if (repairs.length > 0) {
+    console.warn("[focus-manager] startup consistency repairs:", repairs);
+  }
+  return repairs;
+}

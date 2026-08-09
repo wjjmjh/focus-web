@@ -1,0 +1,243 @@
+import { db } from "../db/database";
+import type { Priority, Task, TaskStatus } from "../shared/types";
+import {
+  normalizedOrders,
+  orderForAppend,
+  orderForInsert,
+} from "../shared/utils/ordering";
+import { nowIso } from "../shared/utils/time";
+import { activityRecord } from "./activity";
+import { closeSessionsForTask, openSession } from "./focusService";
+import { deleteAttachment } from "./attachmentService";
+
+function boardTasksQuery(projectId: string, status: TaskStatus) {
+  return db.tasks
+    .where("[projectId+status]")
+    .equals([projectId, status])
+    .filter((t) => t.archivedAt === undefined);
+}
+
+async function sortedColumn(projectId: string, status: TaskStatus): Promise<Task[]> {
+  const tasks = await boardTasksQuery(projectId, status).toArray();
+  return tasks.sort((a, b) => a.sortOrder - b.sortOrder);
+}
+
+export interface NewTaskExtras {
+  priority?: Priority;
+  description?: string;
+  dueDate?: string;
+  tagIds?: string[];
+}
+
+export async function createTask(
+  projectId: string,
+  title: string,
+  status: TaskStatus = "backlog",
+  extras: NewTaskExtras = {},
+): Promise<Task> {
+  const trimmed = title.trim();
+  if (!trimmed) throw new Error("A task needs a title.");
+  return db.transaction("rw", [db.tasks, db.taskActivities, db.focusSessions], async () => {
+    const column = await sortedColumn(projectId, status);
+    const now = nowIso();
+    const description = extras.description?.trim();
+    const task: Task = {
+      id: crypto.randomUUID(),
+      projectId,
+      title: trimmed,
+      status,
+      priority: extras.priority ?? "none",
+      ...(description ? { description } : {}),
+      ...(extras.dueDate ? { dueDate: extras.dueDate } : {}),
+      tagIds: extras.tagIds ?? [],
+      sortOrder: orderForAppend(column.map((t) => t.sortOrder)),
+      createdAt: now,
+      updatedAt: now,
+      ...(status === "done" ? { completedAt: now } : {}),
+    };
+    await db.tasks.add(task);
+    await db.taskActivities.add(activityRecord(task.id, "created"));
+    if (status === "focus") {
+      await openSession(task);
+      await db.taskActivities.add(
+        activityRecord(task.id, "status_changed", { from: null, to: "focus" }),
+      );
+    }
+    return task;
+  });
+}
+
+export interface TaskPatch {
+  title?: string;
+  description?: string;
+  priority?: Priority;
+  dueDate?: string | null;
+}
+
+export async function updateTask(id: string, patch: TaskPatch): Promise<void> {
+  await db.transaction("rw", [db.tasks, db.taskActivities], async () => {
+    const task = await db.tasks.get(id);
+    if (!task) throw new Error("This task no longer exists.");
+    const update: Partial<Task> = { updatedAt: nowIso() };
+    if (patch.title !== undefined && patch.title.trim()) update.title = patch.title.trim();
+    if (patch.description !== undefined) update.description = patch.description || undefined;
+    if (patch.priority !== undefined && patch.priority !== task.priority) {
+      update.priority = patch.priority;
+      await db.taskActivities.add(
+        activityRecord(id, "priority_changed", { from: task.priority, to: patch.priority }),
+      );
+    }
+    if (patch.dueDate !== undefined) {
+      const next = patch.dueDate ?? undefined;
+      if (next !== task.dueDate) {
+        update.dueDate = next;
+        await db.taskActivities.add(
+          activityRecord(id, "due_date_changed", { from: task.dueDate ?? null, to: next ?? null }),
+        );
+      }
+    }
+    await db.tasks.update(id, update);
+  });
+}
+
+export interface MoveResult {
+  task: Task;
+  /** True when this move completed the task through an explicit user action. */
+  completed: boolean;
+}
+
+/**
+ * Moves a task to a column position. Handles ordering, focus session
+ * lifecycle and completion — atomically. Any number of tasks may be in
+ * Focus; each carries its own running session.
+ */
+export async function moveTask(
+  taskId: string,
+  toStatus: TaskStatus,
+  targetIndex?: number,
+): Promise<MoveResult> {
+  return db.transaction("rw", [db.tasks, db.focusSessions, db.taskActivities], async () => {
+    const task = await db.tasks.get(taskId);
+    if (!task) throw new Error("The task could not be moved. It no longer exists.");
+    if (task.archivedAt !== undefined) throw new Error("Archived tasks cannot be moved.");
+    const fromStatus = task.status;
+    const now = nowIso();
+
+    const column = (await sortedColumn(task.projectId, toStatus)).filter((t) => t.id !== taskId);
+    let orders = column.map((t) => t.sortOrder);
+    let sortOrder =
+      targetIndex === undefined ? orderForAppend(orders) : orderForInsert(orders, targetIndex);
+    if (Number.isNaN(sortOrder)) {
+      const respaced = normalizedOrders(column.length);
+      for (let i = 0; i < column.length; i++) {
+        await db.tasks.update(column[i].id, { sortOrder: respaced[i] });
+      }
+      orders = respaced;
+      sortOrder = orderForInsert(orders, targetIndex ?? orders.length);
+    }
+
+    const patch: Partial<Task> = { status: toStatus, sortOrder, updatedAt: now };
+    let completed = false;
+
+    if (toStatus === "done" && fromStatus !== "done") {
+      patch.completedAt = now;
+      completed = true;
+    }
+    if (fromStatus === "done" && toStatus !== "done") {
+      patch.completedAt = undefined;
+    }
+
+    if (toStatus === "focus" && fromStatus !== "focus") {
+      await openSession(task);
+      patch.focusPaused = false;
+    }
+    if (fromStatus === "focus" && toStatus !== "focus") {
+      await closeSessionsForTask(taskId);
+      patch.focusPaused = false;
+    }
+
+    await db.tasks.update(taskId, patch);
+
+    if (fromStatus !== toStatus) {
+      await db.taskActivities.add(
+        activityRecord(taskId, "status_changed", { from: fromStatus, to: toStatus }),
+      );
+      if (completed) {
+        await db.taskActivities.add(activityRecord(taskId, "completed"));
+      }
+    }
+
+    const updated = (await db.tasks.get(taskId))!;
+    return { task: updated, completed };
+  });
+}
+
+export async function archiveTask(taskId: string): Promise<void> {
+  await archiveTasks([taskId]);
+}
+
+export async function archiveTasks(taskIds: string[]): Promise<void> {
+  await db.transaction("rw", [db.tasks, db.focusSessions, db.taskActivities], async () => {
+    const now = nowIso();
+    for (const id of taskIds) {
+      const task = await db.tasks.get(id);
+      if (!task || task.archivedAt !== undefined) continue;
+      if (task.status === "focus") {
+        await closeSessionsForTask(id);
+      }
+      await db.tasks.update(id, {
+        archivedAt: now,
+        updatedAt: now,
+        ...(task.status === "focus" ? { status: "done" as const, completedAt: now } : {}),
+      });
+      await db.taskActivities.add(activityRecord(id, "archived"));
+    }
+  });
+}
+
+export async function restoreTask(taskId: string): Promise<void> {
+  await db.transaction("rw", [db.tasks, db.taskActivities], async () => {
+    const task = await db.tasks.get(taskId);
+    if (!task || task.archivedAt === undefined) return;
+    const column = await sortedColumn(task.projectId, task.status);
+    await db.tasks.update(taskId, {
+      archivedAt: undefined,
+      sortOrder: orderForAppend(column.map((t) => t.sortOrder)),
+      updatedAt: nowIso(),
+    });
+    await db.taskActivities.add(activityRecord(taskId, "restored"));
+  });
+}
+
+/** Permanently deletes a task with all its local resources. */
+export async function deleteTask(taskId: string): Promise<void> {
+  const attachments = await db.attachments.where("taskId").equals(taskId).toArray();
+  for (const a of attachments) {
+    await deleteAttachment(a.id);
+  }
+  await db.transaction("rw", [db.tasks, db.focusSessions, db.taskActivities], async () => {
+    await db.focusSessions.where("taskId").equals(taskId).delete();
+    await db.taskActivities.where("taskId").equals(taskId).delete();
+    await db.tasks.delete(taskId);
+  });
+}
+
+export async function setTaskTags(taskId: string, tagIds: string[]): Promise<void> {
+  await db.transaction("rw", [db.tasks, db.taskActivities], async () => {
+    const task = await db.tasks.get(taskId);
+    if (!task) return;
+    const before = new Set(task.tagIds);
+    const after = new Set(tagIds);
+    await db.tasks.update(taskId, { tagIds, updatedAt: nowIso() });
+    for (const id of tagIds) {
+      if (!before.has(id)) {
+        await db.taskActivities.add(activityRecord(taskId, "tag_added", { tagId: id }));
+      }
+    }
+    for (const id of task.tagIds) {
+      if (!after.has(id)) {
+        await db.taskActivities.add(activityRecord(taskId, "tag_removed", { tagId: id }));
+      }
+    }
+  });
+}

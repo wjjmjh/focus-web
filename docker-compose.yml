@@ -1,0 +1,57 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: focus
+      POSTGRES_PASSWORD: focus
+      POSTGRES_DB: focus
+    volumes:
+      - focus-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U focus -d focus"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # S3-compatible object storage for file bytes (SeaweedFS, Apache-2.0).
+  # Not exposed on the host: only the api service talks to it.
+  seaweedfs:
+    image: chrislusf/seaweedfs:latest
+    command: server -dir=/data -s3 -s3.port=8333 -master.volumeSizeLimitMB=1024
+    volumes:
+      - focus-files:/data
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:8333/"]
+      interval: 2s
+      timeout: 3s
+      retries: 45
+    restart: unless-stopped
+
+  api:
+    build: ./server
+    environment:
+      DATABASE_URL: postgres://focus:focus@db:5432/focus
+      S3_ENDPOINT: http://seaweedfs:8333
+      S3_BUCKET: focus-files
+      MAX_FILE_SIZE: 200mb
+    ports:
+      # Also reachable from the Vite dev server's /api proxy.
+      - "3001:3001"
+    depends_on:
+      db:
+        condition: service_healthy
+      seaweedfs:
+        condition: service_healthy
+    restart: unless-stopped
+
+  web:
+    build: .
+    ports:
+      - "8080:80"
+    depends_on:
+      - api
+    restart: unless-stopped
+
+volumes:
+  focus-db:
+  focus-files:

@@ -1,0 +1,135 @@
+import { useDroppable } from "@dnd-kit/core";
+import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable";
+import { Plus } from "lucide-react";
+import { useEffect, useState } from "react";
+import type { TaskStatus } from "../../shared/types";
+import { archiveTasks } from "../../services/taskService";
+import { ConfirmDialog } from "../../shared/components/Dialog";
+import { reportError } from "../../store/uiStore";
+import { NewTaskDialog } from "./NewTaskDialog";
+import { TaskCard, type TaskCardData } from "./TaskCard";
+
+export const COLUMN_TITLES: Record<TaskStatus, string> = {
+  backlog: "Backlog",
+  ready: "Ready",
+  focus: "Focus",
+  done: "Done",
+};
+
+interface ColumnProps {
+  status: TaskStatus;
+  projectId: string;
+  cards: TaskCardData[];
+  /** Set by the board when the keyboard shortcut requests a new task here. */
+  autoAdd?: boolean;
+  onAutoAddHandled?: () => void;
+}
+
+export function Column({ status, projectId, cards, autoAdd, onAutoAddHandled }: ColumnProps) {
+  const { setNodeRef, isOver } = useDroppable({ id: status, data: { type: "column", status } });
+  return (
+    <section
+      ref={setNodeRef}
+      aria-label={`${COLUMN_TITLES[status]} column`}
+      className={`flex min-h-0 w-64 min-w-56 flex-1 flex-col rounded-xl border p-2 ${
+        status === "focus"
+          ? "border-emerald-500/25 bg-emerald-500/[0.04]"
+          : "border-edge bg-well"
+      } ${isOver ? "ring-2 ring-emerald-400/50" : ""}`}
+    >
+      <div className="flex items-center justify-between px-2 py-1">
+        <h2
+          className={`text-xs font-semibold uppercase tracking-wide ${
+            status === "focus" ? "text-emerald-400" : "text-zinc-500"
+          }`}
+        >
+          {COLUMN_TITLES[status]}
+        </h2>
+        <span className="flex items-center gap-2 text-xs text-zinc-400">
+          {status === "done" && cards.length > 0 && <ArchiveAllButton cards={cards} />}
+          {cards.length}
+        </span>
+      </div>
+      <SortableContext items={cards.map((c) => c.task.id)} strategy={verticalListSortingStrategy}>
+        <div className="flex min-h-8 flex-1 flex-col gap-2 overflow-y-auto p-1">
+          {cards.map((card) => (
+            <TaskCard key={card.task.id} data={card} />
+          ))}
+        </div>
+      </SortableContext>
+      <AddTaskInline
+        projectId={projectId}
+        status={status}
+        autoOpen={autoAdd}
+        onAutoOpenHandled={onAutoAddHandled}
+      />
+    </section>
+  );
+}
+
+function ArchiveAllButton({ cards }: { cards: TaskCardData[] }) {
+  const [confirming, setConfirming] = useState(false);
+  const count = cards.length;
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setConfirming(true)}
+        className="font-medium text-zinc-500 hover:text-zinc-200"
+      >
+        Archive all
+      </button>
+      {confirming && (
+        <ConfirmDialog
+          title="Archive all Done tasks?"
+          body={`${count} ${count === 1 ? "task" : "tasks"} will be archived. They stay searchable in the Archive with their focus history and attachments.`}
+          confirmLabel="Archive"
+          onConfirm={() => {
+            setConfirming(false);
+            void archiveTasks(cards.map((c) => c.task.id)).catch((err) =>
+              reportError(err, "The tasks could not be archived."),
+            );
+          }}
+          onCancel={() => setConfirming(false)}
+        />
+      )}
+    </>
+  );
+}
+
+function AddTaskInline({
+  projectId,
+  status,
+  autoOpen,
+  onAutoOpenHandled,
+}: {
+  projectId: string;
+  status: TaskStatus;
+  autoOpen?: boolean;
+  onAutoOpenHandled?: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+
+  useEffect(() => {
+    if (autoOpen) {
+      setOpen(true);
+      onAutoOpenHandled?.();
+    }
+  }, [autoOpen, onAutoOpenHandled]);
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        className="mt-1 flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-sm text-zinc-500 hover:bg-white/5 hover:text-zinc-200"
+      >
+        <Plus className="h-4 w-4" aria-hidden />
+        Add task
+      </button>
+      {open && (
+        <NewTaskDialog projectId={projectId} status={status} onClose={() => setOpen(false)} />
+      )}
+    </>
+  );
+}
