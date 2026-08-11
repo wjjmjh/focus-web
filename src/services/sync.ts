@@ -1,6 +1,6 @@
 import type { DBCore, DBCoreMutateRequest, Middleware } from "dexie";
 import { db } from "../db/database";
-import { hlcNow, observeClock, setServerTime } from "./clock";
+import { hlcNow, observeClock, setServerTime, startClockSync, syncServerClock } from "./clock";
 
 /**
  * Sync engine: IndexedDB is the fast local replica, PostgreSQL (behind the
@@ -379,16 +379,6 @@ function observeRowClocks(row: unknown): void {
   }
 }
 
-/** Measures the server clock against ours around a health round-trip. */
-async function syncServerClock(): Promise<void> {
-  const sentAt = Date.now();
-  const res = await fetch("/api/health", { signal: AbortSignal.timeout(4000) });
-  const receivedAt = Date.now();
-  if (!res.ok) return;
-  const health = (await res.json()) as { now?: number };
-  if (typeof health.now === "number") setServerTime(health.now, sentAt, receivedAt);
-}
-
 async function replaceLocalFromSnapshot(snapshot: Snapshot): Promise<void> {
   applyingRemote = true;
   try {
@@ -498,7 +488,7 @@ function startEventStream(): void {
     dropped = false;
     // A drop may mean the device slept/travelled — re-measure the clock
     // offset alongside catching up on missed changes.
-    void syncServerClock().catch(() => {});
+    void syncServerClock();
     void pullLatest().catch(() => {
       // Server briefly unreachable — the flush retry loop reconverges.
     });
@@ -538,6 +528,10 @@ export async function initSync(): Promise<SyncStatus> {
   }
 
   serverAvailable = true;
+  // Refine the coarse health-check offset with a proper sampling burst,
+  // then keep re-measuring in the background to track drift.
+  void syncServerClock();
+  startClockSync();
   try {
     // Changes queued while the server was down go up before pulling.
     await flush();

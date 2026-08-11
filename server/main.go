@@ -460,6 +460,16 @@ func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// handleTime is the clock-sync endpoint: no auth, no database, nothing but
+// timestamps, so the answer is as fresh as the network allows. It reports
+// both when the request was seen and when the reply was written (NTP t2/t3)
+// so clients can subtract server processing time from the round trip.
+func (s *server) handleTime(w http.ResponseWriter, r *http.Request) {
+	recv := time.Now().UnixMilli()
+	w.Header().Set("Content-Type", "application/json")
+	fmt.Fprintf(w, `{"recv":%d,"send":%d}`, recv, time.Now().UnixMilli())
+}
+
 /* ---- files (per-user namespace) ---- */
 
 func (s *server) fileKey(w http.ResponseWriter, r *http.Request) (string, bool) {
@@ -1465,6 +1475,7 @@ func main() {
 	srv := &server{pool: pool, store: store, maxSize: maxSize, hub: newHub()}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", srv.handleHealth)
+	mux.HandleFunc("GET /api/time", srv.handleTime)
 	mux.HandleFunc("POST /api/auth/register", srv.handleRegister)
 	mux.HandleFunc("POST /api/auth/login", srv.handleLogin)
 	mux.HandleFunc("POST /api/auth/logout", srv.handleLogout)
