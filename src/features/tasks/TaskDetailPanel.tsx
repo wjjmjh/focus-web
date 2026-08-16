@@ -9,76 +9,233 @@ import {
   restoreTask,
   setTaskTags,
   updateTask,
+  type TaskPatch,
 } from "../../services/taskService";
 import { ConfirmDialog } from "../../shared/components/Dialog";
 import { DueDatePicker } from "../../shared/components/DueDatePicker";
 import { PrioritySlider } from "../../shared/components/PrioritySlider";
-import type { Priority, Task, TaskStatus } from "../../shared/types";
+import type { Task, TaskStatus } from "../../shared/types";
 import { TASK_STATUSES } from "../../shared/types";
 import { formatTimestamp } from "../../shared/utils/time";
 import { reportError, useUiStore } from "../../store/uiStore";
 import { COLUMN_TITLES } from "../board/Column";
 import { requestMove } from "../board/requestMove";
-import { AttachmentSection, type AttachmentDraft } from "./AttachmentSection";
+import { AttachmentSection } from "./AttachmentSection";
 import { MediaSection } from "./MediaSection";
 import { FocusHistory } from "./FocusHistory";
 import { TagListEditor } from "./TagPicker";
 
-interface Draft {
-  title: string;
-  description: string;
-  priority: Priority;
-  dueDate: string | null;
-  status: TaskStatus;
-  tagIds: string[];
-  attachments: AttachmentDraft;
-}
+/** Debounce before a text edit is committed (also flushed on blur/close). */
+const TEXT_COMMIT_MS = 600;
+/** A field change within this window of our own commit is our own echo. */
+const OWN_EDIT_MS = 1500;
+/** How long the collaborator-changed highlight plays. */
+const FLASH_MS = 1600;
 
-function draftFrom(task: Task): Draft {
-  return {
-    title: task.title,
-    description: task.description ?? "",
-    priority: task.priority,
-    dueDate: task.dueDate ?? null,
-    status: task.status,
-    tagIds: task.tagIds,
-    attachments: { addedFiles: [], removedIds: [] },
-  };
-}
+type FlashField = "title" | "description" | "priority" | "dueDate" | "status" | "tags";
 
-function isDirty(draft: Draft, task: Task): boolean {
-  return (
-    draft.title !== task.title ||
-    draft.description !== (task.description ?? "") ||
-    draft.priority !== task.priority ||
-    draft.dueDate !== (task.dueDate ?? null) ||
-    draft.status !== task.status ||
-    draft.tagIds.join(",") !== task.tagIds.join(",") ||
-    draft.attachments.addedFiles.length > 0 ||
-    draft.attachments.removedIds.length > 0
-  );
-}
-
+/**
+ * Live collaborative task editor: every field commits as it is changed —
+ * discrete fields instantly, text fields debounced — and renders straight
+ * from the replica, so collaborator edits appear the moment they sync.
+ * There is no draft and no Save: the per-field merge in the sync engine is
+ * the conflict handling. Fields a collaborator just changed flash briefly.
+ */
 export function TaskDetailPanel({ taskId }: { taskId: string }) {
   const task = useLiveQuery(() => db.tasks.get(taskId), [taskId]);
   const closeTask = useUiStore((s) => s.closeTask);
-  const [draft, setDraft] = useState<Draft>();
   const [confirmingDelete, setConfirmingDelete] = useState(false);
-  const dirty = task !== undefined && draft !== undefined && isDirty(draft, task);
-  const dirtyRef = useRef(dirty);
-  dirtyRef.current = dirty;
 
-  // Seed the draft when a task opens (always on task switch); follow external
-  // updates (moves, timer edits, another view) only while there are no
-  // unsaved edits.
+  // -------------------------------------------------- text fields
+  // Local state exists only so typing isn't disturbed: it follows the task
+  // unless the field is focused with uncommitted keystrokes.
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  const textState = useRef({
+    titleDirty: false,
+    descriptionDirty: false,
+    titleTimer: undefined as number | undefined,
+    descriptionTimer: undefined as number | undefined,
+  });
+  const taskRef = useRef<Task>(undefined);
+  taskRef.current = task;
+  const latestText = useRef({ title, description });
+  latestText.current = { title, description };
+
+  /** Times of our own recent commits, to tell our echoes from collaborators'. */
+  const ownEdits = useRef<Partial<Record<FlashField, number>>>({});
+
+  const commitPatch = (field: FlashField, patch: TaskPatch) => {
+    const current = taskRef.current;
+    if (!current) return;
+    ownEdits.current[field] = Date.now();
+    void updateTask(current.id, patch).catch((err) =>
+      reportError(err, "The change could not be saved."),
+    );
+  };
+
+  const commitTitle = () => {
+    const s = textState.current;
+    window.clearTimeout(s.titleTimer);
+    if (!s.titleDirty) return;
+    s.titleDirty = false;
+    const value = latestText.current.title;
+    const current = taskRef.current;
+    if (!current) return;
+    if (!value.trim()) {
+      // A task needs a title — an emptied field snaps back to the stored one.
+      setTitle(current.title);
+      return;
+    }
+    if (value !== current.title) commitPatch("title", { title: value });
+  };
+
+  const commitDescription = () => {
+    const s = textState.current;
+    window.clearTimeout(s.descriptionTimer);
+    if (!s.descriptionDirty) return;
+    s.descriptionDirty = false;
+    const value = latestText.current.description;
+    const current = taskRef.current;
+    if (!current) return;
+    if (value !== (current.description ?? "")) commitPatch("description", { description: value });
+  };
+
+  const commitTitleRef = useRef(commitTitle);
+  commitTitleRef.current = commitTitle;
+  const commitDescriptionRef = useRef(commitDescription);
+  commitDescriptionRef.current = commitDescription;
+
+  // -------------------------------------------------- priority
+  // A slider drag crosses several stops; the value is optimistic while a
+  // short debounce settles so one drag commits (and logs) once.
+  const [pendingPriority, setPendingPriority] = useState<Task["priority"]>();
+  const priorityState = useRef({
+    pending: undefined as Task["priority"] | undefined,
+    timer: undefined as number | undefined,
+  });
+
+  const commitPriority = () => {
+    const s = priorityState.current;
+    window.clearTimeout(s.timer);
+    const value = s.pending;
+    s.pending = undefined;
+    const current = taskRef.current;
+    if (value === undefined || !current) return;
+    if (value !== current.priority) {
+      ownEdits.current.priority = Date.now();
+      void updateTask(current.id, { priority: value })
+        .catch((err) => reportError(err, "The change could not be saved."))
+        .finally(() => setPendingPriority(undefined));
+    } else {
+      setPendingPriority(undefined);
+    }
+  };
+  const commitPriorityRef = useRef(commitPriority);
+  commitPriorityRef.current = commitPriority;
+
+  const onPriorityChange = (priority: Task["priority"]) => {
+    const s = priorityState.current;
+    s.pending = priority;
+    setPendingPriority(priority);
+    window.clearTimeout(s.timer);
+    s.timer = window.setTimeout(() => commitPriorityRef.current(), 400);
+  };
+
+  // Pending edits must not be lost when the panel closes or switches task.
+  useEffect(
+    () => () => {
+      commitTitleRef.current();
+      commitDescriptionRef.current();
+      commitPriorityRef.current();
+    },
+    [taskId],
+  );
+
+  const onTitleChange = (value: string) => {
+    setTitle(value);
+    const s = textState.current;
+    s.titleDirty = true;
+    window.clearTimeout(s.titleTimer);
+    s.titleTimer = window.setTimeout(() => commitTitleRef.current(), TEXT_COMMIT_MS);
+  };
+
+  const onDescriptionChange = (value: string) => {
+    setDescription(value);
+    const s = textState.current;
+    s.descriptionDirty = true;
+    window.clearTimeout(s.descriptionTimer);
+    s.descriptionTimer = window.setTimeout(() => commitDescriptionRef.current(), TEXT_COMMIT_MS);
+  };
+
+  // Follow the live task: seed on open/switch; adopt collaborator changes
+  // whenever the field has no uncommitted local typing.
   const seededTaskId = useRef<string>(undefined);
   useEffect(() => {
     if (!task) return;
-    if (task.id !== seededTaskId.current || !dirtyRef.current) {
+    const s = textState.current;
+    if (task.id !== seededTaskId.current) {
       seededTaskId.current = task.id;
-      setDraft(draftFrom(task));
+      s.titleDirty = false;
+      s.descriptionDirty = false;
+      setTitle(task.title);
+      setDescription(task.description ?? "");
+      return;
     }
-  }, [task?.id, task?.updatedAt]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!s.titleDirty) setTitle(task.title);
+    if (!s.descriptionDirty) setDescription(task.description ?? "");
+  }, [task]);
+
+  // -------------------------------------------------- collaborator flashes
+  const [flashes, setFlashes] = useState<Partial<Record<FlashField, number>>>({});
+  const prevTask = useRef<Task>(undefined);
+  useEffect(() => {
+    const prev = prevTask.current;
+    prevTask.current = task;
+    if (!task || !prev || prev.id !== task.id) return;
+    const changed: FlashField[] = [];
+    if (prev.title !== task.title) changed.push("title");
+    if ((prev.description ?? "") !== (task.description ?? "")) changed.push("description");
+    if (prev.priority !== task.priority) changed.push("priority");
+    if ((prev.dueDate ?? "") !== (task.dueDate ?? "")) changed.push("dueDate");
+    if (prev.status !== task.status) changed.push("status");
+    if (prev.tagIds.join(",") !== task.tagIds.join(",")) changed.push("tags");
+    const now = Date.now();
+    const remote = changed.filter((f) => now - (ownEdits.current[f] ?? 0) > OWN_EDIT_MS);
+    if (remote.length === 0) return;
+    setFlashes((f) => {
+      const next = { ...f };
+      for (const field of remote) next[field] = now;
+      return next;
+    });
+    const timer = window.setTimeout(
+      () =>
+        setFlashes((f) => {
+          const next = { ...f };
+          for (const field of remote) if (next[field] === now) delete next[field];
+          return next;
+        }),
+      FLASH_MS,
+    );
+    return () => window.clearTimeout(timer);
+  }, [task]);
+
+  // -------------------------------------------------- attachments
+  const [uploading, setUploading] = useState<File[]>([]);
+  const addFiles = (files: File[]) => {
+    const current = taskRef.current;
+    if (!current) return;
+    setUploading((u) => [...u, ...files]);
+    for (const file of files) {
+      void addAttachment(current.id, file)
+        .catch((err) => reportError(err, `"${file.name}" could not be saved.`))
+        .finally(() => setUploading((u) => u.filter((f) => f !== file)));
+    }
+  };
+  const removeAttachment = (id: string) =>
+    void deleteAttachment(id).catch((err) =>
+      reportError(err, "The attachment could not be removed."),
+    );
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -88,48 +245,7 @@ export function TaskDetailPanel({ taskId }: { taskId: string }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [closeTask]);
 
-  if (!task || !draft) return null;
-
-  const patch = (part: Partial<Draft>) => setDraft({ ...draft, ...part });
-
-  const save = async () => {
-    if (!draft.title.trim()) {
-      reportError(new Error("empty title"), "A task needs a title.");
-      return;
-    }
-    try {
-      await updateTask(task.id, {
-        title: draft.title,
-        description: draft.description,
-        priority: draft.priority,
-        dueDate: draft.dueDate,
-      });
-      if (draft.tagIds.join(",") !== task.tagIds.join(",")) {
-        await setTaskTags(task.id, draft.tagIds);
-      }
-      for (const id of draft.attachments.removedIds) {
-        await deleteAttachment(id);
-      }
-    } catch (err) {
-      reportError(err, "The changes could not be saved.");
-      return;
-    }
-    for (const file of draft.attachments.addedFiles) {
-      try {
-        await addAttachment(task.id, file);
-      } catch (err) {
-        reportError(err, `"${file.name}" could not be saved.`);
-      }
-    }
-    // Attachment writes do not touch the task record, so the updatedAt-driven
-    // reseed never sees them — clear the staged set explicitly.
-    setDraft((d) => (d ? { ...d, attachments: { addedFiles: [], removedIds: [] } } : d));
-    // Status last: requestMove owns focus-session bookkeeping and reports
-    // its own errors through the shared move queue.
-    if (draft.status !== task.status) {
-      await requestMove(task.id, draft.status);
-    }
-  };
+  if (!task) return null;
 
   return (
     <aside
@@ -138,11 +254,14 @@ export function TaskDetailPanel({ taskId }: { taskId: string }) {
     >
       <div className="flex items-start gap-2 border-b border-edge-soft p-4">
         <textarea
-          value={draft.title}
+          value={title}
           rows={2}
-          onChange={(e) => patch({ title: e.target.value })}
+          onChange={(e) => onTitleChange(e.target.value)}
+          onBlur={commitTitle}
           aria-label="Task title"
-          className="flex-1 resize-none border-none text-base font-semibold text-zinc-100 outline-none"
+          className={`flex-1 resize-none border-none text-base font-semibold text-zinc-100 outline-none ${
+            flashes.title ? "field-flash" : ""
+          }`}
         />
         <button
           type="button"
@@ -174,19 +293,23 @@ export function TaskDetailPanel({ taskId }: { taskId: string }) {
         )}
 
         {task.archivedAt === undefined && (
-          <Field label="Status">
+          <Field label="Status" flash={flashes.status !== undefined}>
             <div className="flex flex-wrap gap-1">
               {TASK_STATUSES.map((status) => (
                 <button
                   key={status}
                   type="button"
-                  onClick={() => patch({ status })}
+                  onClick={() => {
+                    if (status === task.status) return;
+                    ownEdits.current.status = Date.now();
+                    void requestMove(task.id, status);
+                  }}
                   className={`rounded-lg px-2.5 py-1 text-xs font-medium ${
-                    draft.status === status
+                    task.status === status
                       ? "bg-white text-zinc-900"
                       : "bg-white/5 text-zinc-400 hover:bg-white/10"
                   }`}
-                  aria-pressed={draft.status === status}
+                  aria-pressed={task.status === status}
                 >
                   {COLUMN_TITLES[status as TaskStatus]}
                 </button>
@@ -195,29 +318,35 @@ export function TaskDetailPanel({ taskId }: { taskId: string }) {
           </Field>
         )}
 
-        <Field label="Priority">
-          <PrioritySlider
-            value={draft.priority}
-            onChange={(priority) => patch({ priority })}
-          />
+        <Field label="Priority" flash={flashes.priority !== undefined}>
+          <PrioritySlider value={pendingPriority ?? task.priority} onChange={onPriorityChange} />
         </Field>
 
-        <Field label="Due date">
+        <Field label="Due date" flash={flashes.dueDate !== undefined}>
           <DueDatePicker
-            value={draft.dueDate ?? undefined}
-            onChange={(dueDate) => patch({ dueDate })}
+            value={task.dueDate}
+            onChange={(dueDate) => commitPatch("dueDate", { dueDate })}
           />
         </Field>
 
-        <Field label="Tags">
-          <TagListEditor tagIds={draft.tagIds} onChange={(tagIds) => patch({ tagIds })} />
+        <Field label="Tags" flash={flashes.tags !== undefined}>
+          <TagListEditor
+            tagIds={task.tagIds}
+            onChange={(tagIds) => {
+              ownEdits.current.tags = Date.now();
+              void setTaskTags(task.id, tagIds).catch((err) =>
+                reportError(err, "The tags could not be saved."),
+              );
+            }}
+          />
         </Field>
 
-        <Field label="Description">
+        <Field label="Description" flash={flashes.description !== undefined}>
           <textarea
-            value={draft.description}
+            value={description}
             rows={4}
-            onChange={(e) => patch({ description: e.target.value })}
+            onChange={(e) => onDescriptionChange(e.target.value)}
+            onBlur={commitDescription}
             placeholder="Add a description..."
             aria-label="Description"
             className="w-full resize-y rounded-lg border border-edge px-2 py-1.5 text-sm outline-none focus:border-emerald-500/60"
@@ -227,16 +356,18 @@ export function TaskDetailPanel({ taskId }: { taskId: string }) {
         <Field label="Media">
           <MediaSection
             taskId={task.id}
-            draft={draft.attachments}
-            onStage={(attachments) => patch({ attachments })}
+            uploading={uploading}
+            onAdd={addFiles}
+            onRemove={removeAttachment}
           />
         </Field>
 
         <Field label="Attachments">
           <AttachmentSection
             taskId={task.id}
-            draft={draft.attachments}
-            onStage={(attachments) => patch({ attachments })}
+            uploading={uploading}
+            onAdd={addFiles}
+            onRemove={removeAttachment}
           />
         </Field>
 
@@ -284,26 +415,6 @@ export function TaskDetailPanel({ taskId }: { taskId: string }) {
         </div>
       </div>
 
-      {dirty && (
-        <div className="sticky bottom-0 mt-auto flex items-center gap-2 border-t border-edge bg-card p-3">
-          <span className="text-xs text-amber-300">Unsaved changes</span>
-          <button
-            type="button"
-            onClick={() => setDraft(draftFrom(task))}
-            className="ml-auto rounded-lg px-3 py-1.5 text-sm font-medium text-zinc-400 hover:bg-white/5"
-          >
-            Discard
-          </button>
-          <button
-            type="button"
-            onClick={save}
-            className="rounded-lg bg-white px-3 py-1.5 text-sm font-medium text-zinc-900 hover:bg-zinc-300"
-          >
-            Save
-          </button>
-        </div>
-      )}
-
       {confirmingDelete && (
         <ConfirmDialog
           title="Delete task?"
@@ -333,9 +444,17 @@ function MetaRow({ label, value }: { label: string; value: string }) {
   );
 }
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
+function Field({
+  label,
+  flash,
+  children,
+}: {
+  label: string;
+  flash?: boolean;
+  children: React.ReactNode;
+}) {
   return (
-    <div>
+    <div className={flash ? "field-flash" : undefined}>
       <p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-zinc-400">{label}</p>
       {children}
     </div>

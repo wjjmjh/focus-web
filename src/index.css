@@ -162,6 +162,23 @@ select option {
   fill: #a1a1aa;
 }
 
+/* Brief highlight on a task-panel field a collaborator just changed. */
+@keyframes field-flash {
+  0% {
+    background-color: rgb(52 211 153 / 0.18);
+    box-shadow: 0 0 0 4px rgb(52 211 153 / 0.18);
+  }
+  100% {
+    background-color: transparent;
+    box-shadow: 0 0 0 4px transparent;
+  }
+}
+
+.field-flash {
+  animation: field-flash 1.6s ease-out;
+  border-radius: 0.5rem;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
