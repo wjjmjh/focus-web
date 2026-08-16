@@ -16,7 +16,8 @@ import { arrayMove, sortableKeyboardCoordinates } from "@dnd-kit/sortable";
 import { differenceInCalendarDays, parseISO } from "date-fns";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useParams } from "react-router-dom";
+import { Paperclip } from "lucide-react";
+import { Link, useParams } from "react-router-dom";
 import { db } from "../../db/database";
 import type { Tag, Task, TaskStatus } from "../../shared/types";
 import { TASK_STATUSES } from "../../shared/types";
@@ -336,6 +337,18 @@ export function BoardPage() {
           {project.name}
         </h1>
         <ProjectMenu project={project} />
+        <Link
+          to={`/project/${projectId}/files`}
+          className="flex items-center gap-1.5 rounded-lg px-2 py-1 text-sm text-zinc-400 hover:bg-white/5 hover:text-zinc-200"
+        >
+          <Paperclip className="h-4 w-4" aria-hidden />
+          Files
+          {(attachments ?? []).length > 0 && (
+            <span className="rounded bg-white/10 px-1.5 text-xs tabular-nums text-zinc-300">
+              {(attachments ?? []).length}
+            </span>
+          )}
+        </Link>
         <div className="ml-auto">
           <FilterBar ref={searchRef} filters={filters} onChange={setFilters} />
         </div>

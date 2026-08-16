@@ -138,7 +138,7 @@ function MediaPicker({ onPick }: { onPick: (files: File[]) => void }) {
 }
 
 /** Object URL for a stored attachment blob; revoked on unmount. */
-function useAttachmentUrl(attachment: Attachment): string | undefined {
+export function useAttachmentUrl(attachment: Attachment): string | undefined {
   const [url, setUrl] = useState<string>();
   useEffect(() => {
     let alive = true;
