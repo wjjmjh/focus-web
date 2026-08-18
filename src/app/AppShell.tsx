@@ -1,5 +1,5 @@
 import { useLiveQuery } from "dexie-react-hooks";
-import { Archive, BarChart3, FolderKanban, LogOut, Menu, Plus, Settings } from "lucide-react";
+import { BarChart3, FolderKanban, LogOut, Menu, Plus, Settings } from "lucide-react";
 import { useState } from "react";
 import { Link, NavLink, Outlet, useNavigate } from "react-router-dom";
 import { db } from "../db/database";
@@ -13,7 +13,6 @@ import { ErrorToast } from "./ErrorToast";
 
 const NAV_ITEMS = [
   { to: "/", label: "Projects", icon: FolderKanban },
-  { to: "/archive", label: "Archive", icon: Archive },
   { to: "/insights", label: "Insights", icon: BarChart3 },
   { to: "/settings", label: "Settings", icon: Settings },
 ];

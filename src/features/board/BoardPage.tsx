@@ -13,10 +13,9 @@ import {
   type DragStartEvent,
 } from "@dnd-kit/core";
 import { arrayMove, sortableKeyboardCoordinates } from "@dnd-kit/sortable";
-import { differenceInCalendarDays, parseISO } from "date-fns";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Paperclip } from "lucide-react";
+import { Archive, Paperclip } from "lucide-react";
 import { Link, useParams } from "react-router-dom";
 import { db } from "../../db/database";
 import type { Tag, Task, TaskStatus } from "../../shared/types";
@@ -24,7 +23,13 @@ import { TASK_STATUSES } from "../../shared/types";
 import { compareSortOrder } from "../../shared/utils/ordering";
 import { markDragEnded } from "../../store/uiStore";
 import { Column } from "./Column";
-import { ActiveFilterChips, EMPTY_FILTERS, FilterBar, type BoardFilters } from "./FilterBar";
+import {
+  ActiveFilterChips,
+  EMPTY_FILTERS,
+  FilterBar,
+  taskMatchesFilters,
+  type BoardFilters,
+} from "./FilterBar";
 import { ProjectMenu } from "../projects/ProjectMenu";
 import { requestMove } from "./requestMove";
 import { TaskCardContent, type TaskCardData } from "./TaskCard";
@@ -58,6 +63,15 @@ export function BoardPage() {
   );
   const sessions = useLiveQuery(
     () => db.focusSessions.where("projectId").equals(projectId).toArray(),
+    [projectId],
+  );
+  const archivedCount = useLiveQuery(
+    () =>
+      db.tasks
+        .where("projectId")
+        .equals(projectId)
+        .filter((t) => t.archivedAt !== undefined)
+        .count(),
     [projectId],
   );
   const attachments = useLiveQuery(
@@ -132,31 +146,7 @@ export function BoardPage() {
   }, [attachments]);
 
   const matchesFilters = useCallback(
-    (task: Task): boolean => {
-      if (filters.search) {
-        const q = filters.search.toLowerCase();
-        const inTitle = task.title.toLowerCase().includes(q);
-        const inDescription = (task.description ?? "").toLowerCase().includes(q);
-        const inTags = task.tagIds.some((id) => tagById.get(id)?.name.toLowerCase().includes(q));
-        if (!inTitle && !inDescription && !inTags) return false;
-      }
-      if (filters.priorities.length > 0 && !filters.priorities.includes(task.priority)) {
-        return false;
-      }
-      if (filters.tagIds.length > 0 && !filters.tagIds.every((id) => task.tagIds.includes(id))) {
-        return false;
-      }
-      if (filters.due === "none") {
-        if (task.dueDate) return false;
-      } else if (filters.due !== "all") {
-        if (!task.dueDate) return false;
-        const days = differenceInCalendarDays(parseISO(task.dueDate), new Date());
-        if (filters.due === "overdue" && days >= 0) return false;
-        if (filters.due === "today" && days !== 0) return false;
-        if (filters.due === "week" && (days < 0 || days > 6)) return false;
-      }
-      return true;
-    },
+    (task: Task): boolean => taskMatchesFilters(task, filters, tagById),
     [filters, tagById],
   );
 
@@ -349,8 +339,20 @@ export function BoardPage() {
             </span>
           )}
         </Link>
+        <Link
+          to={`/project/${projectId}/archive`}
+          className="flex items-center gap-1.5 rounded-lg px-2 py-1 text-sm text-zinc-400 hover:bg-white/5 hover:text-zinc-200"
+        >
+          <Archive className="h-4 w-4" aria-hidden />
+          Archive
+          {(archivedCount ?? 0) > 0 && (
+            <span className="rounded bg-white/10 px-1.5 text-xs tabular-nums text-zinc-300">
+              {archivedCount}
+            </span>
+          )}
+        </Link>
         <div className="ml-auto">
-          <FilterBar ref={searchRef} filters={filters} onChange={setFilters} />
+          <FilterBar ref={searchRef} filters={filters} onChange={setFilters} tags={usedTags ?? []} />
         </div>
       </header>
       {project.description && (

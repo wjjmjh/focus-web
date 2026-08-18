@@ -96,7 +96,7 @@ export function NewTaskDialog({ projectId, status, onClose }: NewTaskDialogProps
           <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-zinc-400">
             Tags
           </span>
-          <TagListEditor tagIds={tagIds} onChange={setTagIds} />
+          <TagListEditor tagIds={tagIds} onChange={setTagIds} projectId={projectId} />
         </div>
 
         <div>

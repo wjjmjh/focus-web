@@ -332,6 +332,7 @@ export function TaskDetailPanel({ taskId }: { taskId: string }) {
         <Field label="Tags" flash={flashes.tags !== undefined}>
           <TagListEditor
             tagIds={task.tagIds}
+            projectId={task.projectId}
             onChange={(tagIds) => {
               ownEdits.current.tags = Date.now();
               void setTaskTags(task.id, tagIds).catch((err) =>

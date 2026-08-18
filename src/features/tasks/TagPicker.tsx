@@ -20,15 +20,18 @@ function colorFor(name: string): string {
 
 /**
  * Controlled tag editor: renders the current tags as chips plus a search /
- * create input. Suggestions are indexed prefix queries capped at a small
- * limit, so the tag table can grow arbitrarily large without rendering cost.
+ * create input. With `projectId`, suggestions are scoped to tags already
+ * used in that project; otherwise they are indexed prefix queries over the
+ * whole tag table, capped at a small limit either way.
  */
 export function TagListEditor({
   tagIds,
   onChange,
+  projectId,
 }: {
   tagIds: string[];
   onChange: (next: string[]) => void;
+  projectId?: string;
 }) {
   const [input, setInput] = useState("");
   const query = input.trim();
@@ -38,11 +41,21 @@ export function TagListEditor({
     [tagIds.join(",")],
   );
   const suggestions = useLiveQuery(async () => {
-    const collection = query
-      ? db.tags.where("name").startsWithIgnoreCase(query)
-      : db.tags.orderBy("name");
-    return collection.limit(SUGGESTION_LIMIT + tagIds.length).toArray();
-  }, [query, tagIds.join(",")]);
+    if (projectId === undefined) {
+      const collection = query
+        ? db.tags.where("name").startsWithIgnoreCase(query)
+        : db.tags.orderBy("name");
+      return collection.limit(SUGGESTION_LIMIT + tagIds.length).toArray();
+    }
+    const projectTasks = await db.tasks.where("projectId").equals(projectId).toArray();
+    const ids = new Set<string>();
+    for (const t of projectTasks) for (const id of t.tagIds) ids.add(id);
+    const found = (await db.tags.bulkGet([...ids])).filter((t): t is Tag => t !== undefined);
+    const q = query.toLowerCase();
+    return found
+      .filter((t) => !q || t.name.toLowerCase().startsWith(q))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [query, tagIds.join(","), projectId]);
   const exact = useLiveQuery(
     () => (query ? db.tags.where("name").equalsIgnoreCase(query).first() : undefined),
     [query],
@@ -130,6 +143,7 @@ export function TagPicker({ task }: { task: Task }) {
   return (
     <TagListEditor
       tagIds={task.tagIds}
+      projectId={task.projectId}
       onChange={(next) =>
         void setTaskTags(task.id, next).catch((err) =>
           reportError(err, "The tags could not be updated."),

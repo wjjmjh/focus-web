@@ -1,8 +1,7 @@
-import { useLiveQuery } from "dexie-react-hooks";
+import { differenceInCalendarDays, parseISO } from "date-fns";
 import { Search } from "lucide-react";
 import { forwardRef, useState } from "react";
-import { db } from "../../db/database";
-import type { Priority, Tag } from "../../shared/types";
+import type { Priority, Tag, Task } from "../../shared/types";
 import { PRIORITIES } from "../../shared/types";
 import { PRIORITY_META } from "../../shared/components/PriorityBadge";
 import {
@@ -36,6 +35,37 @@ export function hasActiveFilters(f: BoardFilters): boolean {
   return f.priorities.length > 0 || f.tagIds.length > 0 || f.due !== "all";
 }
 
+/** The one matching rule for every task list the FilterBar drives. */
+export function taskMatchesFilters(
+  task: Task,
+  filters: BoardFilters,
+  tagById: Map<string, Tag>,
+): boolean {
+  if (filters.search) {
+    const q = filters.search.toLowerCase();
+    const inTitle = task.title.toLowerCase().includes(q);
+    const inDescription = (task.description ?? "").toLowerCase().includes(q);
+    const inTags = task.tagIds.some((id) => tagById.get(id)?.name.toLowerCase().includes(q));
+    if (!inTitle && !inDescription && !inTags) return false;
+  }
+  if (filters.priorities.length > 0 && !filters.priorities.includes(task.priority)) {
+    return false;
+  }
+  if (filters.tagIds.length > 0 && !filters.tagIds.every((id) => task.tagIds.includes(id))) {
+    return false;
+  }
+  if (filters.due === "none") {
+    if (task.dueDate) return false;
+  } else if (filters.due !== "all") {
+    if (!task.dueDate) return false;
+    const days = differenceInCalendarDays(parseISO(task.dueDate), new Date());
+    if (filters.due === "overdue" && days >= 0) return false;
+    if (filters.due === "today" && days !== 0) return false;
+    if (filters.due === "week" && (days < 0 || days > 6)) return false;
+  }
+  return true;
+}
+
 const DUE_LABELS: Record<Exclude<DueFilter, "all">, string> = {
   overdue: "Overdue",
   today: "Due today",
@@ -46,11 +76,16 @@ const DUE_LABELS: Record<Exclude<DueFilter, "all">, string> = {
 interface FilterBarProps {
   filters: BoardFilters;
   onChange: (filters: BoardFilters) => void;
+  /** Tags on offer in the menu — scoped by the caller (e.g. one project's). */
+  tags: Tag[];
+  /** Hide the due-date section — "overdue"/"due today" are relative to now
+   * and mean nothing for lists of finished work (e.g. the archive). */
+  showDue?: boolean;
 }
 
 /** Search input plus the single Filter menu button. */
 export const FilterBar = forwardRef<HTMLInputElement, FilterBarProps>(function FilterBar(
-  { filters, onChange },
+  { filters, onChange, tags, showDue = true },
   searchRef,
 ) {
   const activeCount =
@@ -108,51 +143,50 @@ export const FilterBar = forwardRef<HTMLInputElement, FilterBarProps>(function F
           </MenuRow>
         ))}
 
-        <MenuHeading>Due date</MenuHeading>
-        {(Object.keys(DUE_LABELS) as Exclude<DueFilter, "all">[]).map((d) => (
-          <MenuRow key={d} active={filters.due === d} onSelect={() => setDue(d)}>
-            {DUE_LABELS[d]}
-          </MenuRow>
-        ))}
+        {showDue && (
+          <>
+            <MenuHeading>Due date</MenuHeading>
+            {(Object.keys(DUE_LABELS) as Exclude<DueFilter, "all">[]).map((d) => (
+              <MenuRow key={d} active={filters.due === d} onSelect={() => setDue(d)}>
+                {DUE_LABELS[d]}
+              </MenuRow>
+            ))}
+          </>
+        )}
 
-        <TagFilterSection selectedIds={filters.tagIds} onToggle={toggleTag} />
+        <TagFilterSection tags={tags} selectedIds={filters.tagIds} onToggle={toggleTag} />
       </FilterMenu>
     </div>
   );
 });
 
 /**
- * Tag rows for the filter menu. Selected tags are pinned on top (fetched by
- * id), the rest come from an indexed, limited prefix query — the menu never
- * renders more than a screenful no matter how many tags exist.
+ * Tag rows for the filter menu, drawn from the caller-scoped `tags` list.
+ * Selected tags are pinned on top; the rest are capped at a screenful with
+ * a search box to narrow when there are more.
  */
 export function TagFilterSection({
+  tags,
   selectedIds,
   onToggle,
 }: {
+  tags: Tag[];
   selectedIds: string[];
   onToggle: (id: string) => void;
 }) {
   const [query, setQuery] = useState("");
-  const q = query.trim();
+  const q = query.trim().toLowerCase();
 
-  const totalCount = useLiveQuery(() => db.tags.count(), []);
-  const selected = useLiveQuery(
-    async () => (await db.tags.bulkGet(selectedIds)).filter((t): t is Tag => t !== undefined),
-    [selectedIds.join(",")],
+  if (tags.length === 0) return null;
+
+  const sorted = [...tags].sort((a, b) => a.name.localeCompare(b.name));
+  const selected = sorted.filter((t) => selectedIds.includes(t.id));
+  const matching = sorted.filter(
+    (t) => !selectedIds.includes(t.id) && (!q || t.name.toLowerCase().includes(q)),
   );
-  const options = useLiveQuery(async () => {
-    const collection = q ? db.tags.where("name").startsWithIgnoreCase(q) : db.tags.orderBy("name");
-    return collection.limit(TAG_MENU_LIMIT + selectedIds.length).toArray();
-  }, [q, selectedIds.join(",")]);
-
-  if (!totalCount) return null;
-
-  const rest = (options ?? [])
-    .filter((t) => !selectedIds.includes(t.id))
-    .slice(0, TAG_MENU_LIMIT);
-  const shown = (selected?.length ?? 0) + rest.length;
-  const truncated = totalCount > shown && rest.length >= TAG_MENU_LIMIT;
+  const rest = matching.slice(0, TAG_MENU_LIMIT);
+  const shown = selected.length + rest.length;
+  const truncated = matching.length > rest.length;
 
   const row = (tag: Tag, active: boolean) => (
     <MenuRow key={tag.id} active={active} onSelect={() => onToggle(tag.id)}>
@@ -164,7 +198,7 @@ export function TagFilterSection({
   return (
     <>
       <MenuHeading>Tags</MenuHeading>
-      {totalCount > TAG_MENU_LIMIT && (
+      {tags.length > TAG_MENU_LIMIT && (
         <div className="px-3 pb-1.5">
           <input
             value={query}
@@ -175,14 +209,14 @@ export function TagFilterSection({
           />
         </div>
       )}
-      {(selected ?? []).map((tag) => row(tag, true))}
+      {selected.map((tag) => row(tag, true))}
       {rest.map((tag) => row(tag, false))}
       {q && rest.length === 0 && (
         <p className="px-3 py-1 text-sm text-zinc-600">No tags match "{q}"</p>
       )}
       {truncated && (
         <p className="px-3 pt-1 text-xs text-zinc-600">
-          Showing {shown} of {totalCount} — type to narrow
+          Showing {shown} of {tags.length} — type to narrow
         </p>
       )}
     </>
