@@ -2,7 +2,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { Archive, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { db } from "../../db/database";
-import { addAttachment, deleteAttachment } from "../../services/attachmentService";
+import { addAttachment, deleteAttachment, isMediaType } from "../../services/attachmentService";
 import {
   archiveTask,
   deleteTask,
@@ -14,7 +14,7 @@ import {
 import { ConfirmDialog } from "../../shared/components/Dialog";
 import { DueDatePicker } from "../../shared/components/DueDatePicker";
 import { PrioritySlider } from "../../shared/components/PrioritySlider";
-import type { Task, TaskStatus } from "../../shared/types";
+import type { AttachmentKind, Task, TaskStatus } from "../../shared/types";
 import { TASK_STATUSES } from "../../shared/types";
 import { formatTimestamp } from "../../shared/utils/time";
 import { reportError, useUiStore } from "../../store/uiStore";
@@ -24,6 +24,7 @@ import { AttachmentSection } from "./AttachmentSection";
 import { MediaSection } from "./MediaSection";
 import { FocusHistory } from "./FocusHistory";
 import { TagListEditor } from "./TagPicker";
+import type { PendingUpload } from "./uploads";
 
 /** Debounce before a text edit is committed (also flushed on blur/close). */
 const TEXT_COMMIT_MS = 600;
@@ -221,16 +222,31 @@ export function TaskDetailPanel({ taskId }: { taskId: string }) {
   }, [task]);
 
   // -------------------------------------------------- attachments
-  const [uploading, setUploading] = useState<File[]>([]);
-  const addFiles = (files: File[]) => {
+  const [uploading, setUploading] = useState<PendingUpload[]>([]);
+  // The section a file is added to (picker or drop) decides where it lives:
+  // the Media zone makes it media, the Attachments zone makes it a file.
+  const addFiles = (files: File[], kind: AttachmentKind) => {
     const current = taskRef.current;
     if (!current) return;
-    setUploading((u) => [...u, ...files]);
-    for (const file of files) {
-      void addAttachment(current.id, file)
-        .catch((err) => reportError(err, `"${file.name}" could not be saved.`))
-        .finally(() => setUploading((u) => u.filter((f) => f !== file)));
+    const pending = files.map((file) => ({ file, kind }));
+    setUploading((u) => [...u, ...pending]);
+    for (const p of pending) {
+      void addAttachment(current.id, p.file, kind)
+        .catch((err) => reportError(err, `"${p.file.name}" could not be saved.`))
+        .finally(() => setUploading((u) => u.filter((q) => q !== p)));
     }
+  };
+  // Only images and videos can be shown in the gallery; anything else
+  // dropped on Media is filed as an attachment instead of a broken tile.
+  const addMedia = (files: File[]) => {
+    addFiles(
+      files.filter((f) => isMediaType(f.type)),
+      "media",
+    );
+    addFiles(
+      files.filter((f) => !isMediaType(f.type)),
+      "file",
+    );
   };
   const removeAttachment = (id: string) =>
     void deleteAttachment(id).catch((err) =>
@@ -249,170 +265,172 @@ export function TaskDetailPanel({ taskId }: { taskId: string }) {
 
   return (
     <aside
-      className="fixed inset-y-0 right-0 z-40 flex w-full flex-col overflow-y-auto border-l border-edge bg-card sm:max-w-md lg:static lg:z-auto lg:w-96 lg:max-w-none lg:shrink-0"
+      className="fixed inset-y-0 right-0 z-40 flex w-full flex-col border-l border-edge bg-card sm:max-w-md lg:relative lg:z-auto lg:w-96 lg:max-w-none lg:shrink-0"
       aria-label="Task details"
     >
-      <div className="flex items-start gap-2 border-b border-edge-soft p-4">
-        <textarea
-          value={title}
-          rows={2}
-          onChange={(e) => onTitleChange(e.target.value)}
-          onBlur={commitTitle}
-          aria-label="Task title"
-          className={`flex-1 resize-none border-none text-base font-semibold text-zinc-100 outline-none ${
-            flashes.title ? "field-flash" : ""
-          }`}
-        />
-        <button
-          type="button"
-          onClick={closeTask}
-          aria-label="Close task details"
-          className="rounded-lg p-1 text-zinc-400 hover:bg-white/5 hover:text-zinc-300"
-        >
-          <X className="h-5 w-5" />
-        </button>
-      </div>
-
-      <div className="space-y-5 p-4">
-        {task.archivedAt !== undefined && (
-          <div className="flex items-center gap-2 rounded-lg border border-amber-400/20 bg-amber-400/10 px-3 py-2 text-sm text-amber-200">
-            <Archive className="h-4 w-4 shrink-0" aria-hidden />
-            <span className="flex-1">This task is archived.</span>
-            <button
-              type="button"
-              onClick={() =>
-                void restoreTask(task.id).catch((err) =>
-                  reportError(err, "The task could not be restored."),
-                )
-              }
-              className="rounded-lg bg-white px-2.5 py-1 text-xs font-medium text-zinc-900 hover:bg-zinc-300"
-            >
-              Restore
-            </button>
-          </div>
-        )}
-
-        {task.archivedAt === undefined && (
-          <Field label="Status" flash={flashes.status !== undefined}>
-            <div className="flex flex-wrap gap-1">
-              {TASK_STATUSES.map((status) => (
-                <button
-                  key={status}
-                  type="button"
-                  onClick={() => {
-                    if (status === task.status) return;
-                    ownEdits.current.status = Date.now();
-                    void requestMove(task.id, status);
-                  }}
-                  className={`rounded-lg px-2.5 py-1 text-xs font-medium ${
-                    task.status === status
-                      ? "bg-white text-zinc-900"
-                      : "bg-white/5 text-zinc-400 hover:bg-white/10"
-                  }`}
-                  aria-pressed={task.status === status}
-                >
-                  {COLUMN_TITLES[status as TaskStatus]}
-                </button>
-              ))}
-            </div>
-          </Field>
-        )}
-
-        <Field label="Priority" flash={flashes.priority !== undefined}>
-          <PrioritySlider value={pendingPriority ?? task.priority} onChange={onPriorityChange} />
-        </Field>
-
-        <Field label="Due date" flash={flashes.dueDate !== undefined}>
-          <DueDatePicker
-            value={task.dueDate}
-            onChange={(dueDate) => commitPatch("dueDate", { dueDate })}
-          />
-        </Field>
-
-        <Field label="Tags" flash={flashes.tags !== undefined}>
-          <TagListEditor
-            tagIds={task.tagIds}
-            projectId={task.projectId}
-            onChange={(tagIds) => {
-              ownEdits.current.tags = Date.now();
-              void setTaskTags(task.id, tagIds).catch((err) =>
-                reportError(err, "The tags could not be saved."),
-              );
-            }}
-          />
-        </Field>
-
-        <Field label="Description" flash={flashes.description !== undefined}>
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+        <div className="flex items-start gap-2 border-b border-edge-soft p-4">
           <textarea
-            value={description}
-            rows={4}
-            onChange={(e) => onDescriptionChange(e.target.value)}
-            onBlur={commitDescription}
-            placeholder="Add a description..."
-            aria-label="Description"
-            className="w-full resize-y rounded-lg border border-edge px-2 py-1.5 text-sm outline-none focus:border-emerald-500/60"
+            value={title}
+            rows={2}
+            onChange={(e) => onTitleChange(e.target.value)}
+            onBlur={commitTitle}
+            aria-label="Task title"
+            className={`flex-1 resize-none border-none text-base font-semibold text-zinc-100 outline-none ${
+              flashes.title ? "field-flash" : ""
+            }`}
           />
-        </Field>
-
-        <Field label="Media">
-          <MediaSection
-            taskId={task.id}
-            uploading={uploading}
-            onAdd={addFiles}
-            onRemove={removeAttachment}
-          />
-        </Field>
-
-        <Field label="Attachments">
-          <AttachmentSection
-            taskId={task.id}
-            uploading={uploading}
-            onAdd={addFiles}
-            onRemove={removeAttachment}
-          />
-        </Field>
-
-        <Field label="Focus time">
-          <FocusHistory taskId={task.id} />
-        </Field>
-
-        <Field label="Details">
-          <dl className="space-y-1 text-sm">
-            <MetaRow label="Created" value={formatTimestamp(task.createdAt)} />
-            <MetaRow label="Updated" value={formatTimestamp(task.updatedAt)} />
-            {task.completedAt && (
-              <MetaRow label="Completed" value={formatTimestamp(task.completedAt)} />
-            )}
-            {task.archivedAt && (
-              <MetaRow label="Archived" value={formatTimestamp(task.archivedAt)} />
-            )}
-          </dl>
-        </Field>
-
-        <div className="flex gap-2 border-t border-edge-soft pt-4">
-          {task.status === "done" && task.archivedAt === undefined && (
-            <button
-              type="button"
-              onClick={() => {
-                void archiveTask(task.id).catch((err) =>
-                  reportError(err, "The task could not be archived."),
-                );
-                closeTask();
-              }}
-              className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm text-zinc-400 hover:bg-white/5"
-            >
-              <Archive className="h-4 w-4" aria-hidden />
-              Archive
-            </button>
-          )}
           <button
             type="button"
-            onClick={() => setConfirmingDelete(true)}
-            className="ml-auto flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm text-red-400 hover:bg-red-500/10"
+            onClick={closeTask}
+            aria-label="Close task details"
+            className="rounded-lg p-1 text-zinc-400 hover:bg-white/5 hover:text-zinc-300"
           >
-            <Trash2 className="h-4 w-4" aria-hidden />
-            Delete
+            <X className="h-5 w-5" />
           </button>
+        </div>
+
+        <div className="space-y-5 p-4">
+          {task.archivedAt !== undefined && (
+            <div className="flex items-center gap-2 rounded-lg border border-amber-400/20 bg-amber-400/10 px-3 py-2 text-sm text-amber-200">
+              <Archive className="h-4 w-4 shrink-0" aria-hidden />
+              <span className="flex-1">This task is archived.</span>
+              <button
+                type="button"
+                onClick={() =>
+                  void restoreTask(task.id).catch((err) =>
+                    reportError(err, "The task could not be restored."),
+                  )
+                }
+                className="rounded-lg bg-white px-2.5 py-1 text-xs font-medium text-zinc-900 hover:bg-zinc-300"
+              >
+                Restore
+              </button>
+            </div>
+          )}
+
+          {task.archivedAt === undefined && (
+            <Field label="Status" flash={flashes.status !== undefined}>
+              <div className="flex flex-wrap gap-1">
+                {TASK_STATUSES.map((status) => (
+                  <button
+                    key={status}
+                    type="button"
+                    onClick={() => {
+                      if (status === task.status) return;
+                      ownEdits.current.status = Date.now();
+                      void requestMove(task.id, status);
+                    }}
+                    className={`rounded-lg px-2.5 py-1 text-xs font-medium ${
+                      task.status === status
+                        ? "bg-white text-zinc-900"
+                        : "bg-white/5 text-zinc-400 hover:bg-white/10"
+                    }`}
+                    aria-pressed={task.status === status}
+                  >
+                    {COLUMN_TITLES[status as TaskStatus]}
+                  </button>
+                ))}
+              </div>
+            </Field>
+          )}
+
+          <Field label="Priority" flash={flashes.priority !== undefined}>
+            <PrioritySlider value={pendingPriority ?? task.priority} onChange={onPriorityChange} />
+          </Field>
+
+          <Field label="Due date" flash={flashes.dueDate !== undefined}>
+            <DueDatePicker
+              value={task.dueDate}
+              onChange={(dueDate) => commitPatch("dueDate", { dueDate })}
+            />
+          </Field>
+
+          <Field label="Tags" flash={flashes.tags !== undefined}>
+            <TagListEditor
+              tagIds={task.tagIds}
+              projectId={task.projectId}
+              onChange={(tagIds) => {
+                ownEdits.current.tags = Date.now();
+                void setTaskTags(task.id, tagIds).catch((err) =>
+                  reportError(err, "The tags could not be saved."),
+                );
+              }}
+            />
+          </Field>
+
+          <Field label="Description" flash={flashes.description !== undefined}>
+            <textarea
+              value={description}
+              rows={4}
+              onChange={(e) => onDescriptionChange(e.target.value)}
+              onBlur={commitDescription}
+              placeholder="Add a description..."
+              aria-label="Description"
+              className="w-full resize-y rounded-lg border border-edge px-2 py-1.5 text-sm outline-none focus:border-emerald-500/60"
+            />
+          </Field>
+
+          <Field label="Media">
+            <MediaSection
+              taskId={task.id}
+              uploading={uploading}
+              onAdd={addMedia}
+              onRemove={removeAttachment}
+            />
+          </Field>
+
+          <Field label="Attachments">
+            <AttachmentSection
+              taskId={task.id}
+              uploading={uploading}
+              onAdd={(files) => addFiles(files, "file")}
+              onRemove={removeAttachment}
+            />
+          </Field>
+
+          <Field label="Focus time">
+            <FocusHistory taskId={task.id} />
+          </Field>
+
+          <Field label="Details">
+            <dl className="space-y-1 text-sm">
+              <MetaRow label="Created" value={formatTimestamp(task.createdAt)} />
+              <MetaRow label="Updated" value={formatTimestamp(task.updatedAt)} />
+              {task.completedAt && (
+                <MetaRow label="Completed" value={formatTimestamp(task.completedAt)} />
+              )}
+              {task.archivedAt && (
+                <MetaRow label="Archived" value={formatTimestamp(task.archivedAt)} />
+              )}
+            </dl>
+          </Field>
+
+          <div className="flex gap-2 border-t border-edge-soft pt-4">
+            {task.status === "done" && task.archivedAt === undefined && (
+              <button
+                type="button"
+                onClick={() => {
+                  void archiveTask(task.id).catch((err) =>
+                    reportError(err, "The task could not be archived."),
+                  );
+                  closeTask();
+                }}
+                className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm text-zinc-400 hover:bg-white/5"
+              >
+                <Archive className="h-4 w-4" aria-hidden />
+                Archive
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setConfirmingDelete(true)}
+              className="ml-auto flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm text-red-400 hover:bg-red-500/10"
+            >
+              <Trash2 className="h-4 w-4" aria-hidden />
+              Delete
+            </button>
+          </div>
         </div>
       </div>
 

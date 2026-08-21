@@ -105,6 +105,13 @@ export interface TaskActivity {
   createdAt: string;
 }
 
+/**
+ * Which task section an attachment belongs to. Set explicitly when the user
+ * adds a file through the Media or Attachments section (drop or picker);
+ * older rows without it are classified by MIME type.
+ */
+export type AttachmentKind = "media" | "file";
+
 export interface Attachment {
   id: string;
   taskId: string;
@@ -114,6 +121,9 @@ export interface Attachment {
   size: number;
   storageKey: string;
   createdAt: string;
+  kind?: AttachmentKind;
+  /** Storage key of a small preview image generated at upload (media only). */
+  thumbKey?: string;
 }
 
 export interface SettingRow {

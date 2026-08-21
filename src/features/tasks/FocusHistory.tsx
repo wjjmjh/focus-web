@@ -91,11 +91,19 @@ function EditSessionDialog({ session, onClose }: { session: FocusSession; onClos
       <div className="space-y-3">
         <div className="text-sm">
           <span className="mb-1 block font-medium text-zinc-400">Start</span>
-          <DateTimePicker value={start} onChange={(v) => v && setStart(v)} ariaLabel="Session start" />
+          <DateTimePicker
+            value={start}
+            onChange={(v) => v && setStart(v)}
+            ariaLabel="Session start"
+          />
         </div>
         <div className="text-sm">
           <span className="mb-1 block font-medium text-zinc-400">End</span>
-          <DateTimePicker value={end || undefined} onChange={(v) => v && setEnd(v)} ariaLabel="Session end" />
+          <DateTimePicker
+            value={end || undefined}
+            onChange={(v) => v && setEnd(v)}
+            ariaLabel="Session end"
+          />
         </div>
         <div className="flex justify-between pt-1">
           <button

@@ -3,12 +3,12 @@ import { ArrowLeft, Download, FileText, Play } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { db } from "../../db/database";
-import { formatBytes } from "../../services/attachmentService";
+import { attachmentUrl, formatBytes, isMediaAttachment } from "../../services/attachmentService";
 import type { Attachment } from "../../shared/types";
 import { downloadAttachment } from "../../shared/utils/download";
 import { formatTimestamp } from "../../shared/utils/time";
 import { reportError, useUiStore } from "../../store/uiStore";
-import { isMediaType, useAttachmentUrl } from "../tasks/MediaSection";
+import { MediaPreview } from "../tasks/MediaSection";
 
 interface Viewing {
   url: string;
@@ -36,13 +36,10 @@ export function ProjectFilesPage() {
     [projectId],
   );
 
-  const taskTitleById = useMemo(
-    () => new Map((tasks ?? []).map((t) => [t.id, t.title])),
-    [tasks],
-  );
+  const taskTitleById = useMemo(() => new Map((tasks ?? []).map((t) => [t.id, t.title])), [tasks]);
 
-  const media = (attachments ?? []).filter((a) => isMediaType(a.mimeType));
-  const files = (attachments ?? []).filter((a) => !isMediaType(a.mimeType));
+  const media = (attachments ?? []).filter(isMediaAttachment);
+  const files = (attachments ?? []).filter((a) => !isMediaAttachment(a));
   const totalBytes = (attachments ?? []).reduce((sum, a) => sum + a.size, 0);
 
   useEffect(() => {
@@ -216,23 +213,13 @@ function MediaCard({
   onView: (url: string, video: boolean) => void;
   onOpenTask: () => void;
 }) {
-  const url = useAttachmentUrl(attachment);
+  const url = attachmentUrl(attachment.storageKey);
+  const thumbUrl = attachment.thumbKey ? attachmentUrl(attachment.thumbKey) : undefined;
   const video = attachment.mimeType.startsWith("video/");
   return (
     <div className="group">
       <div className="relative aspect-square overflow-hidden rounded-lg border border-edge bg-well">
-        {url &&
-          (video ? (
-            <video
-              src={url}
-              muted
-              playsInline
-              preload="metadata"
-              className="h-full w-full object-cover"
-            />
-          ) : (
-            <img src={url} alt={attachment.name} className="h-full w-full object-cover" />
-          ))}
+        <MediaPreview url={url} thumbUrl={thumbUrl} video={video} name={attachment.name} />
         {url && (
           <button
             type="button"

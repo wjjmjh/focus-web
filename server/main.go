@@ -31,6 +31,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/feature/s3/manager"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/smithy-go"
 	"github.com/jackc/pgx/v5"
@@ -58,33 +59,74 @@ func env(name, fallback string) string {
 	return fallback
 }
 
-func parseSize(s string) int64 {
-	s = strings.ToLower(strings.TrimSpace(s))
-	mult := int64(1)
-	switch {
-	case strings.HasSuffix(s, "gb"):
-		mult, s = 1<<30, strings.TrimSuffix(s, "gb")
-	case strings.HasSuffix(s, "mb"):
-		mult, s = 1<<20, strings.TrimSuffix(s, "mb")
-	case strings.HasSuffix(s, "kb"):
-		mult, s = 1<<10, strings.TrimSuffix(s, "kb")
-	}
-	n, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64)
-	if err != nil || n <= 0 {
-		return 200 << 20
-	}
-	return n * mult
-}
-
 /* ------------------------------------------------------------- storage */
 
 type storage interface {
 	name() string
 	init(ctx context.Context) error
 	health(ctx context.Context) error
-	save(ctx context.Context, key, mime string, body []byte) error
-	get(ctx context.Context, key string) (string, io.ReadCloser, bool, error)
+	// save streams body into storage; size is the byte length when the
+	// client declared one, or -1 when unknown. There is no upper limit.
+	save(ctx context.Context, key, mime string, body io.Reader, size int64) error
+	// get opens the object for streaming. byteRange is the request's raw
+	// Range header ("" for the whole object); a satisfiable range yields a
+	// partial object, an unsatisfiable one errRangeNotSatisfiable.
+	get(ctx context.Context, key, byteRange string) (*fileObject, bool, error)
 	delete(ctx context.Context, key string) error
+}
+
+// fileObject is a stored file (or a byte range of one) ready to stream.
+type fileObject struct {
+	mime         string
+	body         io.ReadCloser
+	length       int64  // bytes in body, -1 if unknown
+	contentRange string // "bytes start-end/total" when partial
+	partial      bool
+}
+
+var errRangeNotSatisfiable = errors.New("range not satisfiable")
+
+// parseByteRange resolves a single-range Range header against an object of
+// the given size. ok=false means "no usable range: serve the whole object".
+func parseByteRange(header string, size int64) (start, end int64, ok bool, err error) {
+	if header == "" || !strings.HasPrefix(header, "bytes=") || strings.Contains(header, ",") {
+		return 0, 0, false, nil
+	}
+	spec := strings.TrimPrefix(header, "bytes=")
+	dash := strings.IndexByte(spec, '-')
+	if dash < 0 {
+		return 0, 0, false, nil
+	}
+	first, last := strings.TrimSpace(spec[:dash]), strings.TrimSpace(spec[dash+1:])
+	if first == "" {
+		// Suffix range: the last N bytes.
+		n, perr := strconv.ParseInt(last, 10, 64)
+		if perr != nil || n <= 0 {
+			return 0, 0, false, nil
+		}
+		if n > size {
+			n = size
+		}
+		return size - n, size - 1, true, nil
+	}
+	start, perr := strconv.ParseInt(first, 10, 64)
+	if perr != nil || start < 0 {
+		return 0, 0, false, nil
+	}
+	if start >= size {
+		return 0, 0, false, errRangeNotSatisfiable
+	}
+	end = size - 1
+	if last != "" {
+		e, perr := strconv.ParseInt(last, 10, 64)
+		if perr != nil || e < start {
+			return 0, 0, false, nil
+		}
+		if e < end {
+			end = e
+		}
+	}
+	return start, end, true, nil
 }
 
 type pgStorage struct{ pool *pgxpool.Pool }
@@ -104,26 +146,44 @@ func (p *pgStorage) init(ctx context.Context) error {
 
 func (p *pgStorage) health(ctx context.Context) error { return p.pool.Ping(ctx) }
 
-func (p *pgStorage) save(ctx context.Context, key, mime string, body []byte) error {
-	_, err := p.pool.Exec(ctx, `
+func (p *pgStorage) save(ctx context.Context, key, mime string, r io.Reader, _ int64) error {
+	// bytea has no streaming write, so the fallback driver holds the whole
+	// file in memory; the S3 driver (the deployed default) streams.
+	body, err := io.ReadAll(r)
+	if err != nil {
+		return err
+	}
+	_, err = p.pool.Exec(ctx, `
 		INSERT INTO files (key, mime_type, bytes) VALUES ($1, $2, $3)
 		ON CONFLICT (key) DO UPDATE SET mime_type = EXCLUDED.mime_type, bytes = EXCLUDED.bytes`,
 		key, mime, body)
 	return err
 }
 
-func (p *pgStorage) get(ctx context.Context, key string) (string, io.ReadCloser, bool, error) {
+func (p *pgStorage) get(ctx context.Context, key, byteRange string) (*fileObject, bool, error) {
 	var mime string
 	var body []byte
 	err := p.pool.QueryRow(ctx,
 		"SELECT mime_type, bytes FROM files WHERE key = $1", key).Scan(&mime, &body)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", nil, false, nil
+		return nil, false, nil
 	}
 	if err != nil {
-		return "", nil, false, err
+		return nil, false, err
 	}
-	return mime, io.NopCloser(bytes.NewReader(body)), true, nil
+	total := int64(len(body))
+	start, end, partial, err := parseByteRange(byteRange, total)
+	if err != nil {
+		return nil, true, err
+	}
+	obj := &fileObject{mime: mime, length: total, body: io.NopCloser(bytes.NewReader(body))}
+	if partial {
+		obj.body = io.NopCloser(bytes.NewReader(body[start : end+1]))
+		obj.length = end - start + 1
+		obj.contentRange = fmt.Sprintf("bytes %d-%d/%d", start, end, total)
+		obj.partial = true
+	}
+	return obj, true, nil
 }
 
 func (p *pgStorage) delete(ctx context.Context, key string) error {
@@ -185,26 +245,49 @@ func (s *s3Storage) health(ctx context.Context) error {
 	return err
 }
 
-func (s *s3Storage) save(ctx context.Context, key, mime string, body []byte) error {
-	_, err := s.client.PutObject(ctx, &s3.PutObjectInput{
-		Bucket: &s.bucket, Key: &key, Body: bytes.NewReader(body), ContentType: &mime,
+func (s *s3Storage) save(ctx context.Context, key, mime string, body io.Reader, _ int64) error {
+	// Multipart upload streams the request body through in fixed-size parts,
+	// so memory use is bounded regardless of file size and nothing caps how
+	// large an attachment can be.
+	uploader := manager.NewUploader(s.client, func(u *manager.Uploader) {
+		u.PartSize = 16 << 20
+		u.Concurrency = 3
+	})
+	_, err := uploader.Upload(ctx, &s3.PutObjectInput{
+		Bucket: &s.bucket, Key: &key, Body: body, ContentType: &mime,
 	})
 	return err
 }
 
-func (s *s3Storage) get(ctx context.Context, key string) (string, io.ReadCloser, bool, error) {
-	out, err := s.client.GetObject(ctx, &s3.GetObjectInput{Bucket: &s.bucket, Key: &key})
+func (s *s3Storage) get(ctx context.Context, key, byteRange string) (*fileObject, bool, error) {
+	in := &s3.GetObjectInput{Bucket: &s.bucket, Key: &key}
+	if byteRange != "" {
+		// Passed straight through: the object store reads only the chunks
+		// covering the range, and the response body streams from there.
+		in.Range = &byteRange
+	}
+	out, err := s.client.GetObject(ctx, in)
 	if err != nil {
 		if isS3Code(err, "NoSuchKey") {
-			return "", nil, false, nil
+			return nil, false, nil
 		}
-		return "", nil, false, err
+		if isS3Code(err, "InvalidRange") {
+			return nil, true, errRangeNotSatisfiable
+		}
+		return nil, false, err
 	}
-	mime := "application/octet-stream"
+	obj := &fileObject{mime: "application/octet-stream", body: out.Body, length: -1}
 	if out.ContentType != nil {
-		mime = *out.ContentType
+		obj.mime = *out.ContentType
 	}
-	return mime, out.Body, true, nil
+	if out.ContentLength != nil {
+		obj.length = *out.ContentLength
+	}
+	if out.ContentRange != nil && *out.ContentRange != "" {
+		obj.contentRange = *out.ContentRange
+		obj.partial = true
+	}
+	return obj, true, nil
 }
 
 func (s *s3Storage) delete(ctx context.Context, key string) error {
@@ -260,7 +343,6 @@ func (h *hub) broadcast(userID, fromClientID string, payload []byte) {
 type server struct {
 	pool    *pgxpool.Pool
 	store   storage
-	maxSize int64
 	hub     *hub
 }
 
@@ -490,17 +572,7 @@ func (s *server) handlePutFile(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, s.maxSize))
-	if err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
-			s.writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "file too large"})
-			return
-		}
-		s.fail(w, err)
-		return
-	}
-	if len(body) == 0 {
+	if r.ContentLength == 0 {
 		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "empty body"})
 		return
 	}
@@ -508,7 +580,8 @@ func (s *server) handlePutFile(w http.ResponseWriter, r *http.Request) {
 	if mime == "" {
 		mime = "application/octet-stream"
 	}
-	if err := s.store.save(r.Context(), uid+"/"+key, mime, body); err != nil {
+	// No size limit: the body is streamed straight into storage.
+	if err := s.store.save(r.Context(), uid+"/"+key, mime, r.Body, r.ContentLength); err != nil {
 		s.fail(w, err)
 		return
 	}
@@ -524,27 +597,46 @@ func (s *server) handleGetFile(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	mime, body, found, err := s.store.get(r.Context(), uid+"/"+key)
+	byteRange := r.Header.Get("Range")
+	obj, found, err := s.store.get(r.Context(), uid+"/"+key, byteRange)
+	if err == nil && !found {
+		// Files uploaded before accounts existed live at the bare key.
+		obj, found, err = s.store.get(r.Context(), key, byteRange)
+	}
+	if errors.Is(err, errRangeNotSatisfiable) {
+		w.Header().Set("Accept-Ranges", "bytes")
+		s.writeJSON(w, http.StatusRequestedRangeNotSatisfiable, map[string]string{"error": "range not satisfiable"})
+		return
+	}
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
 	if !found {
-		// Files uploaded before accounts existed live at the bare key.
-		mime, body, found, err = s.store.get(r.Context(), key)
-		if err != nil {
-			s.fail(w, err)
-			return
-		}
-	}
-	if !found {
 		s.writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 		return
 	}
-	defer body.Close()
-	w.Header().Set("Content-Type", mime)
-	w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
-	_, _ = io.Copy(w, body)
+	defer obj.body.Close()
+	h := w.Header()
+	h.Set("Content-Type", obj.mime)
+	// Keys are immutable UUIDs, so the browser may cache forever and media
+	// elements can seek with Range requests instead of downloading whole files.
+	h.Set("Cache-Control", "private, max-age=31536000, immutable")
+	h.Set("Accept-Ranges", "bytes")
+	if obj.length >= 0 {
+		h.Set("Content-Length", strconv.FormatInt(obj.length, 10))
+	}
+	if obj.partial {
+		h.Set("Content-Range", obj.contentRange)
+		w.WriteHeader(http.StatusPartialContent)
+	}
+	if r.Method == http.MethodHead {
+		return
+	}
+	// Stream object store → client with a large buffer; nothing is held in
+	// memory beyond this buffer regardless of file size.
+	buf := make([]byte, 256<<10)
+	_, _ = io.CopyBuffer(w, obj.body, buf)
 }
 
 func (s *server) handleDeleteFile(w http.ResponseWriter, r *http.Request) {
@@ -1410,7 +1502,7 @@ func migratePostgresFiles(ctx context.Context, pool *pgxpool.Pool, store storage
 		return err
 	}
 	for _, f := range files {
-		if err := store.save(ctx, f.key, f.mime, f.body); err != nil {
+		if err := store.save(ctx, f.key, f.mime, bytes.NewReader(f.body), int64(len(f.body))); err != nil {
 			return err
 		}
 		if _, err := pool.Exec(ctx, "DELETE FROM files WHERE key = $1", f.key); err != nil {
@@ -1427,7 +1519,6 @@ func main() {
 	ctx := context.Background()
 	port := env("PORT", "3001")
 	dbURL := env("DATABASE_URL", "postgres://focus:focus@localhost:5432/focus")
-	maxSize := parseSize(env("MAX_FILE_SIZE", "200mb"))
 
 	pool, err := pgxpool.New(ctx, dbURL)
 	if err != nil {
@@ -1472,7 +1563,7 @@ func main() {
 		}
 	}
 
-	srv := &server{pool: pool, store: store, maxSize: maxSize, hub: newHub()}
+	srv := &server{pool: pool, store: store, hub: newHub()}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", srv.handleHealth)
 	mux.HandleFunc("GET /api/time", srv.handleTime)

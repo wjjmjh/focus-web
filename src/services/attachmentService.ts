@@ -1,7 +1,8 @@
 import { db } from "../db/database";
-import type { Attachment } from "../shared/types";
+import type { Attachment, AttachmentKind } from "../shared/types";
 import { nowIso } from "../shared/utils/time";
 import { logActivity } from "./activity";
+import { makeThumbnail } from "./thumbnails";
 
 export interface StoredFile {
   storageKey: string;
@@ -13,6 +14,15 @@ export interface AttachmentStorage {
   delete(storageKey: string): Promise<void>;
 }
 
+/**
+ * Direct URL of a stored object. Media elements and download links point
+ * here so the browser streams (with Range requests for seeking) and caches
+ * the bytes itself — nothing is pulled into JS memory as a Blob.
+ */
+export function attachmentUrl(storageKey: string): string {
+  return `/api/files/${encodeURIComponent(storageKey)}`;
+}
+
 /** Server-backed storage: file bytes live in object storage behind the API. */
 class ApiStorage implements AttachmentStorage {
   async save(storageKey: string, file: Blob): Promise<StoredFile> {
@@ -21,7 +31,17 @@ class ApiStorage implements AttachmentStorage {
       headers: { "Content-Type": file.type || "application/octet-stream" },
       body: file,
     });
-    if (!res.ok) throw new Error("The file could not be saved to the storage server.");
+    if (!res.ok) {
+      const detail = await res
+        .json()
+        .then((j: { error?: string }) => j.error)
+        .catch(() => undefined);
+      throw new Error(
+        detail
+          ? `The storage server rejected the file: ${detail}.`
+          : "The file could not be saved to the storage server.",
+      );
+    }
     return { storageKey };
   }
   async get(storageKey: string): Promise<Blob> {
@@ -72,22 +92,39 @@ export async function storageSpace(): Promise<StorageSpace> {
   };
 }
 
-export async function ensureRoomFor(bytes: number): Promise<void> {
-  const { availableBytes } = await storageSpace();
-  // Leave headroom so a big attachment cannot take the browser to the brink.
-  if (availableBytes !== undefined && bytes > availableBytes - 10_000_000) {
-    throw new Error(
-      "This attachment cannot be stored because your browser does not have enough available storage.",
-    );
-  }
+export function isMediaType(mimeType: string | undefined): boolean {
+  return !!mimeType && (mimeType.startsWith("image/") || mimeType.startsWith("video/"));
 }
 
-export async function addAttachment(taskId: string, file: File): Promise<Attachment> {
-  await ensureRoomFor(file.size);
+/**
+ * Media (gallery) vs. file (list): an explicit `kind` — chosen by which
+ * section the user added it to — wins; otherwise images and videos are media.
+ */
+export function isMediaAttachment(a: { mimeType: string; kind?: AttachmentKind }): boolean {
+  return a.kind ? a.kind === "media" : isMediaType(a.mimeType);
+}
+
+export async function addAttachment(
+  taskId: string,
+  file: File,
+  kind?: AttachmentKind,
+): Promise<Attachment> {
   const task = await db.tasks.get(taskId);
   if (!task) throw new Error("This task no longer exists.");
   const storageKey = crypto.randomUUID();
-  await attachmentStorage().save(storageKey, file);
+  const storage = attachmentStorage();
+  // The thumbnail renders locally while the original uploads, so it costs
+  // no extra wall-clock time; it is optional and never blocks the upload.
+  const [, thumb] = await Promise.all([storage.save(storageKey, file), makeThumbnail(file)]);
+  let thumbKey: string | undefined;
+  if (thumb) {
+    thumbKey = `${storageKey}.thumb`;
+    try {
+      await storage.save(thumbKey, thumb);
+    } catch {
+      thumbKey = undefined;
+    }
+  }
   const attachment: Attachment = {
     id: crypto.randomUUID(),
     taskId,
@@ -97,11 +134,14 @@ export async function addAttachment(taskId: string, file: File): Promise<Attachm
     size: file.size,
     storageKey,
     createdAt: nowIso(),
+    ...(kind ? { kind } : {}),
+    ...(thumbKey ? { thumbKey } : {}),
   };
   try {
     await db.attachments.add(attachment);
   } catch (err) {
-    await attachmentStorage().delete(storageKey);
+    await storage.delete(storageKey);
+    if (thumbKey) await storage.delete(thumbKey).catch(() => undefined);
     throw err;
   }
   await logActivity(taskId, "attachment_added", { name: file.name });
@@ -116,6 +156,11 @@ export async function deleteAttachment(attachmentId: string): Promise<void> {
   const attachment = await db.attachments.get(attachmentId);
   if (!attachment) return;
   await attachmentStorage().delete(attachment.storageKey);
+  if (attachment.thumbKey) {
+    await attachmentStorage()
+      .delete(attachment.thumbKey)
+      .catch(() => undefined);
+  }
   await db.attachments.delete(attachmentId);
   await logActivity(attachment.taskId, "attachment_removed", { name: attachment.name });
 }

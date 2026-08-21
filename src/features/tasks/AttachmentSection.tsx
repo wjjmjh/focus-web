@@ -2,15 +2,19 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { Download, Loader2, Paperclip, X } from "lucide-react";
 import { useRef } from "react";
 import { db } from "../../db/database";
-import { formatBytes } from "../../services/attachmentService";
+import { formatBytes, isMediaAttachment } from "../../services/attachmentService";
+import { DropOverlay } from "../../shared/components/DropOverlay";
+import { useFileDrop } from "../../shared/hooks/useFileDrop";
 import type { Attachment } from "../../shared/types";
 import { downloadAttachment } from "../../shared/utils/download";
 import { reportError } from "../../store/uiStore";
-import { isMediaType } from "./MediaSection";
+import type { PendingUpload } from "./uploads";
 
 /**
- * Live attachment editor: picked files upload immediately (the panel owns
- * the in-flight list) and removing deletes right away — no staging.
+ * Live attachment editor: files picked or dropped here upload immediately
+ * (the panel owns the in-flight list) and removing deletes right away — no
+ * staging. Its own drop zone: anything dropped here is filed as an
+ * attachment, even an image, as distinct from the Media zone above it.
  */
 export function AttachmentSection({
   taskId,
@@ -19,22 +23,23 @@ export function AttachmentSection({
   onRemove,
 }: {
   taskId: string;
-  uploading: File[];
+  uploading: PendingUpload[];
   onAdd: (files: File[]) => void;
   onRemove: (id: string) => void;
 }) {
-  // Images and videos live in the Media section; this lists everything else.
+  // Media lives in the Media section; this lists everything else.
   const attachments = useLiveQuery(
     () =>
       db.attachments
         .where("taskId")
         .equals(taskId)
-        .filter((a) => !isMediaType(a.mimeType))
+        .filter((a) => !isMediaAttachment(a))
         .toArray(),
     [taskId],
   );
   const fileInput = useRef<HTMLInputElement>(null);
-  const uploadingFiles = uploading.filter((f) => !isMediaType(f.type));
+  const uploadingFiles = uploading.filter((u) => u.kind === "file");
+  const { dragging, dropProps } = useFileDrop(onAdd);
 
   const download = (attachment: Attachment) =>
     void downloadAttachment(attachment).catch((err) =>
@@ -42,7 +47,8 @@ export function AttachmentSection({
     );
 
   return (
-    <div>
+    <div className="relative -m-2 rounded-lg p-2" {...dropProps}>
+      {dragging && <DropOverlay label="Drop to attach as a file" />}
       <ul className="space-y-1">
         {(attachments ?? []).map((a) => (
           <li key={a.id} className="group flex items-center gap-2 text-sm">
@@ -74,7 +80,7 @@ export function AttachmentSection({
             </button>
           </li>
         ))}
-        {uploadingFiles.map((file, i) => (
+        {uploadingFiles.map(({ file }, i) => (
           <li key={`${file.name}-${i}`} className="flex items-center gap-2 text-sm">
             <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-emerald-400" aria-hidden />
             <span className="truncate text-zinc-400">{file.name}</span>
@@ -105,6 +111,7 @@ export function AttachmentSection({
       >
         + Attach file
       </button>
+      <span className="ml-2 text-xs text-zinc-500">or drop files here</span>
     </div>
   );
 }

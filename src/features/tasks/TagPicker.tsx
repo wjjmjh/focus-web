@@ -92,7 +92,11 @@ export function TagListEditor({
     <div>
       <div className="flex flex-wrap gap-1.5">
         {(tags ?? []).map((t) => (
-          <TagChip key={t.id} tag={t} onRemove={() => onChange(tagIds.filter((id) => id !== t.id))} />
+          <TagChip
+            key={t.id}
+            tag={t}
+            onRemove={() => onChange(tagIds.filter((id) => id !== t.id))}
+          />
         ))}
       </div>
       <input

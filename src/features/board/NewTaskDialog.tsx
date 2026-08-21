@@ -3,6 +3,8 @@ import { useRef, useState } from "react";
 import { addAttachment, formatBytes } from "../../services/attachmentService";
 import { createTask } from "../../services/taskService";
 import { Dialog } from "../../shared/components/Dialog";
+import { DropOverlay } from "../../shared/components/DropOverlay";
+import { useFileDrop } from "../../shared/hooks/useFileDrop";
 import { DueDatePicker } from "../../shared/components/DueDatePicker";
 import { PrioritySlider } from "../../shared/components/PrioritySlider";
 import type { Priority, TaskStatus } from "../../shared/types";
@@ -24,6 +26,7 @@ export function NewTaskDialog({ projectId, status, onClose }: NewTaskDialogProps
   const [tagIds, setTagIds] = useState<string[]>([]);
   const [files, setFiles] = useState<File[]>([]);
   const fileInput = useRef<HTMLInputElement>(null);
+  const { dragging, dropProps } = useFileDrop((dropped) => setFiles((fs) => [...fs, ...dropped]));
 
   const submit = async () => {
     if (!title.trim()) return;
@@ -54,8 +57,10 @@ export function NewTaskDialog({ projectId, status, onClose }: NewTaskDialogProps
           e.preventDefault();
           void submit();
         }}
-        className="space-y-4"
+        className="relative space-y-4"
+        {...dropProps}
       >
+        {dragging && <DropOverlay label="Drop to attach" />}
         <input
           autoFocus
           value={title}
@@ -145,6 +150,7 @@ export function NewTaskDialog({ projectId, status, onClose }: NewTaskDialogProps
           >
             + Attach file
           </button>
+          <span className="ml-2 text-xs text-zinc-500">or drop files here</span>
         </div>
 
         <div className="flex justify-end gap-2 pt-1">

@@ -1,10 +1,11 @@
 import { useLiveQuery } from "dexie-react-hooks";
 import { BarChart3, FolderKanban, LogOut, Menu, Plus, Settings } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, NavLink, Outlet, useNavigate } from "react-router-dom";
 import { db } from "../db/database";
 import { getCurrentUser } from "../services/sync";
 import { Confetti } from "../shared/components/Confetti";
+import { dragHasFiles } from "../shared/hooks/useFileDrop";
 import { useUiStore } from "../store/uiStore";
 import { BackupReminderBanner } from "../features/settings/BackupReminderBanner";
 import { ProjectDialog } from "../features/projects/ProjectMenu";
@@ -31,6 +32,20 @@ export function AppShell() {
   const selectedTaskId = useUiStore((s) => s.selectedTaskId);
   const closeTask = useUiStore((s) => s.closeTask);
   const user = getCurrentUser();
+
+  // A file dropped outside a drop zone must not make the browser (or the
+  // desktop window) navigate to the file and unload the app.
+  useEffect(() => {
+    const swallow = (e: globalThis.DragEvent) => {
+      if (dragHasFiles(e)) e.preventDefault();
+    };
+    window.addEventListener("dragover", swallow);
+    window.addEventListener("drop", swallow);
+    return () => {
+      window.removeEventListener("dragover", swallow);
+      window.removeEventListener("drop", swallow);
+    };
+  }, []);
 
   return (
     <div className="flex h-full flex-col">
@@ -104,7 +119,9 @@ export function AppShell() {
                   to={`/project/${p.id}`}
                   className={({ isActive }) =>
                     `flex items-center gap-2 rounded-lg px-3 py-1.5 text-sm ${
-                      isActive ? "bg-white/5 font-medium text-zinc-100" : "text-zinc-400 hover:bg-white/5"
+                      isActive
+                        ? "bg-white/5 font-medium text-zinc-100"
+                        : "text-zinc-400 hover:bg-white/5"
                     }`
                   }
                 >
@@ -167,9 +184,7 @@ export function AppShell() {
       </div>
       <Confetti />
       <ErrorToast />
-      {creating && (
-        <NewProjectFromSidebar onClose={() => setCreating(false)} />
-      )}
+      {creating && <NewProjectFromSidebar onClose={() => setCreating(false)} />}
     </div>
   );
 }
@@ -177,9 +192,6 @@ export function AppShell() {
 function NewProjectFromSidebar({ onClose }: { onClose: () => void }) {
   const navigate = useNavigate();
   return (
-    <ProjectDialog
-      onClose={onClose}
-      onSaved={(project) => navigate(`/project/${project.id}`)}
-    />
+    <ProjectDialog onClose={onClose} onSaved={(project) => navigate(`/project/${project.id}`)} />
   );
 }

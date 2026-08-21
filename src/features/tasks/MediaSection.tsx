@@ -2,12 +2,11 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { Download, Play, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { db } from "../../db/database";
-import { getAttachmentBlob } from "../../services/attachmentService";
+import { attachmentUrl, isMediaAttachment } from "../../services/attachmentService";
+import { DropOverlay } from "../../shared/components/DropOverlay";
+import { useFileDrop } from "../../shared/hooks/useFileDrop";
 import type { Attachment } from "../../shared/types";
-
-export function isMediaType(mimeType: string | undefined): boolean {
-  return !!mimeType && (mimeType.startsWith("image/") || mimeType.startsWith("video/"));
-}
+import type { PendingUpload } from "./uploads";
 
 interface Viewing {
   url: string;
@@ -16,8 +15,10 @@ interface Viewing {
 }
 
 /**
- * Live image/video gallery for a task: picked media uploads immediately
- * (the panel owns the in-flight list) and removing deletes right away.
+ * Live image/video gallery for a task: media picked or dropped here uploads
+ * immediately (the panel owns the in-flight list) and removing deletes
+ * right away. The section is its own drop zone — files dropped on it become
+ * media, distinct from the Attachments zone below it.
  */
 export function MediaSection({
   taskId,
@@ -26,21 +27,17 @@ export function MediaSection({
   onRemove,
 }: {
   taskId: string;
-  uploading: File[];
+  uploading: PendingUpload[];
   onAdd: (files: File[]) => void;
   onRemove: (id: string) => void;
 }) {
   const media = useLiveQuery(
-    () =>
-      db.attachments
-        .where("taskId")
-        .equals(taskId)
-        .filter((a) => isMediaType(a.mimeType))
-        .toArray(),
+    () => db.attachments.where("taskId").equals(taskId).filter(isMediaAttachment).toArray(),
     [taskId],
   );
   const [viewing, setViewing] = useState<Viewing>();
-  const uploadingMedia = uploading.filter((f) => isMediaType(f.type));
+  const uploadingMedia = uploading.filter((u) => u.kind === "media");
+  const { dragging, dropProps } = useFileDrop(onAdd);
 
   useEffect(() => {
     if (!viewing) return;
@@ -55,10 +52,8 @@ export function MediaSection({
   }, [viewing]);
 
   return (
-    <div>
-      {(media ?? []).length === 0 && uploadingMedia.length === 0 && (
-        <p className="text-sm text-zinc-500">No media yet.</p>
-      )}
+    <div className="relative -m-2 rounded-lg p-2" {...dropProps}>
+      {dragging && <DropOverlay label="Drop to add as media" />}
       <div className="grid grid-cols-3 gap-2">
         {(media ?? []).map((a) => (
           <StoredMediaTile
@@ -68,7 +63,7 @@ export function MediaSection({
             onRemove={() => onRemove(a.id)}
           />
         ))}
-        {uploadingMedia.map((file, i) => (
+        {uploadingMedia.map(({ file }, i) => (
           <PendingMediaTile
             key={`${file.name}-${i}`}
             file={file}
@@ -77,6 +72,7 @@ export function MediaSection({
         ))}
       </div>
       <MediaPicker onPick={onAdd} />
+      <span className="ml-2 text-xs text-zinc-500">or drop images / videos here</span>
 
       {viewing && (
         <div
@@ -137,29 +133,6 @@ function MediaPicker({ onPick }: { onPick: (files: File[]) => void }) {
   );
 }
 
-/** Object URL for a stored attachment blob; revoked on unmount. */
-export function useAttachmentUrl(attachment: Attachment): string | undefined {
-  const [url, setUrl] = useState<string>();
-  useEffect(() => {
-    let alive = true;
-    let objectUrl: string | undefined;
-    getAttachmentBlob(attachment)
-      .then((blob) => {
-        if (!alive) return;
-        objectUrl = URL.createObjectURL(new Blob([blob], { type: attachment.mimeType }));
-        setUrl(objectUrl);
-      })
-      .catch(() => {});
-    return () => {
-      alive = false;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-      setUrl(undefined);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [attachment.id]);
-  return url;
-}
-
 function StoredMediaTile({
   attachment,
   onView,
@@ -169,27 +142,28 @@ function StoredMediaTile({
   onView: (url: string, video: boolean) => void;
   onRemove: () => void;
 }) {
-  const url = useAttachmentUrl(attachment);
+  // Direct URLs: the browser streams and caches the bytes itself.
+  const url = attachmentUrl(attachment.storageKey);
+  const thumbUrl = attachment.thumbKey ? attachmentUrl(attachment.thumbKey) : undefined;
   const video = attachment.mimeType?.startsWith("video/") ?? false;
   return (
     <MediaTile
       url={url}
+      thumbUrl={thumbUrl}
       video={video}
       name={attachment.name}
       onView={onView}
       corner={
         <>
-          {url && (
-            <a
-              href={url}
-              download={attachment.name}
-              aria-label={`Download ${attachment.name}`}
-              title={`Download ${attachment.name}`}
-              className="invisible inline-block rounded-md bg-black/60 p-1 text-zinc-200 hover:text-emerald-300 group-hover:visible"
-            >
-              <Download className="h-3.5 w-3.5" />
-            </a>
-          )}
+          <a
+            href={url}
+            download={attachment.name}
+            aria-label={`Download ${attachment.name}`}
+            title={`Download ${attachment.name}`}
+            className="invisible inline-block rounded-md bg-black/60 p-1 text-zinc-200 hover:text-emerald-300 group-hover:visible"
+          >
+            <Download className="h-3.5 w-3.5" />
+          </a>
           <TileButton label={`Remove ${attachment.name}`} onAct={onRemove}>
             <X className="h-3.5 w-3.5" />
           </TileButton>
@@ -215,11 +189,14 @@ function PendingMediaTile({
     return () => URL.revokeObjectURL(objectUrl);
   }, [file]);
   const video = file.type.startsWith("video/");
-  return <MediaTile url={url} video={video} name={file.name} pending onView={onView} corner={null} />;
+  return (
+    <MediaTile url={url} video={video} name={file.name} pending onView={onView} corner={null} />
+  );
 }
 
-function MediaTile({
+export function MediaTile({
   url,
+  thumbUrl,
   video,
   name,
   pending,
@@ -227,6 +204,8 @@ function MediaTile({
   onView,
 }: {
   url: string | undefined;
+  /** Small preview rendered at upload; when absent the original is shown. */
+  thumbUrl?: string;
   video: boolean;
   name: string;
   pending?: boolean;
@@ -239,12 +218,7 @@ function MediaTile({
         pending ? "border-emerald-500/40" : "border-edge"
       }`}
     >
-      {url &&
-        (video ? (
-          <video src={url} muted playsInline preload="metadata" className="h-full w-full object-cover" />
-        ) : (
-          <img src={url} alt={name} className="h-full w-full object-cover" />
-        ))}
+      {url && <MediaPreview url={url} thumbUrl={thumbUrl} video={video} name={name} />}
       {url && (
         <button
           type="button"
@@ -288,5 +262,47 @@ function TileButton({
     >
       {children}
     </button>
+  );
+}
+
+/**
+ * What a tile paints. Prefers the thumbnail (a few KB, lazy-loaded,
+ * decoded off-thread); otherwise an image is shown scaled down by the
+ * browser and a video fetches only its metadata for a poster frame.
+ */
+export function MediaPreview({
+  url,
+  thumbUrl,
+  video,
+  name,
+}: {
+  url: string;
+  thumbUrl?: string;
+  video: boolean;
+  name: string;
+}) {
+  const [thumbFailed, setThumbFailed] = useState(false);
+  if (thumbUrl && !thumbFailed) {
+    return (
+      <img
+        src={thumbUrl}
+        alt={name}
+        loading="lazy"
+        decoding="async"
+        onError={() => setThumbFailed(true)}
+        className="h-full w-full object-cover"
+      />
+    );
+  }
+  return video ? (
+    <video src={url} muted playsInline preload="metadata" className="h-full w-full object-cover" />
+  ) : (
+    <img
+      src={url}
+      alt={name}
+      loading="lazy"
+      decoding="async"
+      className="h-full w-full object-cover"
+    />
   );
 }

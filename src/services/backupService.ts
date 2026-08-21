@@ -11,7 +11,7 @@ import type {
   TaskActivity,
 } from "../shared/types";
 import { nowIso } from "../shared/utils/time";
-import { attachmentStorage, ensureRoomFor } from "./attachmentService";
+import { attachmentStorage } from "./attachmentService";
 import { runConsistencyCheck } from "./consistencyCheck";
 
 export const SCHEMA_VERSION = 1;
@@ -26,9 +26,7 @@ const projectSchema = z.object({
   color: z.string().optional(),
   icon: z.string().optional(),
   tagIds: z.array(z.uuid()).optional(),
-  tagClocks: z
-    .record(z.string(), z.object({ a: z.number(), r: z.number().optional() }))
-    .optional(),
+  tagClocks: z.record(z.string(), z.object({ a: z.number(), r: z.number().optional() })).optional(),
   descriptionCrdt: z
     .array(z.object({ p: z.string(), c: z.string(), d: z.literal(1).optional() }))
     .optional(),
@@ -50,9 +48,7 @@ const taskSchema = z.object({
   dueDate: z.string().optional(),
   focusPaused: z.boolean().optional(),
   tagIds: z.array(z.uuid()),
-  tagClocks: z
-    .record(z.string(), z.object({ a: z.number(), r: z.number().optional() }))
-    .optional(),
+  tagClocks: z.record(z.string(), z.object({ a: z.number(), r: z.number().optional() })).optional(),
   // Legacy exports carry numeric sort orders; startup migration converts.
   sortOrder: z.union([z.string(), z.number()]),
   createdAt: isoString,
@@ -94,6 +90,8 @@ const attachmentSchema = z.object({
   size: z.number().nonnegative(),
   storageKey: z.string(),
   createdAt: isoString,
+  kind: z.enum(["media", "file"]).optional(),
+  thumbKey: z.string().optional(),
 });
 
 const settingRowSchema = z.object({ key: z.string(), value: z.unknown() });
@@ -153,6 +151,15 @@ export async function exportWorkspace(): Promise<Blob> {
     try {
       const blob = await storage.get(attachment.storageKey);
       files[`attachments/${attachment.storageKey}`] = new Uint8Array(await blob.arrayBuffer());
+      if (attachment.thumbKey) {
+        // Thumbnails are regenerable, so a missing one is not an error.
+        await storage
+          .get(attachment.thumbKey)
+          .then(async (t) => {
+            files[`attachments/${attachment.thumbKey}`] = new Uint8Array(await t.arrayBuffer());
+          })
+          .catch(() => undefined);
+      }
     } catch {
       // Metadata without contents: still export the rest of the workspace.
       console.warn(`Attachment file missing during export: ${attachment.name}`);
@@ -225,11 +232,15 @@ export async function validateWorkspaceArchive(file: Blob): Promise<ImportPrevie
   const tagIds = new Set(data.tags.map((t) => t.id));
   for (const task of data.tasks) {
     if (!projectIds.has(task.projectId)) {
-      throw new Error(`The backup is inconsistent: task "${task.title}" references a missing project.`);
+      throw new Error(
+        `The backup is inconsistent: task "${task.title}" references a missing project.`,
+      );
     }
     for (const tagId of task.tagIds) {
       if (!tagIds.has(tagId)) {
-        throw new Error(`The backup is inconsistent: task "${task.title}" references a missing tag.`);
+        throw new Error(
+          `The backup is inconsistent: task "${task.title}" references a missing tag.`,
+        );
       }
     }
   }
@@ -242,13 +253,20 @@ export async function validateWorkspaceArchive(file: Blob): Promise<ImportPrevie
   const attachmentFiles: Record<string, Uint8Array> = {};
   for (const attachment of data.attachments) {
     if (!taskIds.has(attachment.taskId)) {
-      throw new Error(`The backup is inconsistent: attachment "${attachment.name}" references a missing task.`);
+      throw new Error(
+        `The backup is inconsistent: attachment "${attachment.name}" references a missing task.`,
+      );
     }
     const bytes = entries[`attachments/${attachment.storageKey}`];
     if (!bytes) {
       throw new Error(`The backup is missing the file for attachment "${attachment.name}".`);
     }
     attachmentFiles[attachment.storageKey] = bytes;
+    if (attachment.thumbKey) {
+      const thumb = entries[`attachments/${attachment.thumbKey}`];
+      if (thumb) attachmentFiles[attachment.thumbKey] = thumb;
+      else delete attachment.thumbKey; // tiles fall back to the original
+    }
   }
 
   return {
@@ -268,9 +286,6 @@ export async function validateWorkspaceArchive(file: Blob): Promise<ImportPrevie
  * Call validateWorkspaceArchive first; this performs the destructive write.
  */
 export async function importWorkspace(preview: ImportPreview): Promise<void> {
-  const totalBytes = Object.values(preview.attachmentFiles).reduce((n, b) => n + b.byteLength, 0);
-  await ensureRoomFor(totalBytes);
-
   const storage = attachmentStorage();
 
   // Remove current attachment files first (their metadata rows go with the table clear).
@@ -281,7 +296,15 @@ export async function importWorkspace(preview: ImportPreview): Promise<void> {
 
   await db.transaction(
     "rw",
-    [db.projects, db.tasks, db.tags, db.focusSessions, db.taskActivities, db.attachments, db.settings],
+    [
+      db.projects,
+      db.tasks,
+      db.tags,
+      db.focusSessions,
+      db.taskActivities,
+      db.attachments,
+      db.settings,
+    ],
     async () => {
       const d = preview.data;
       await Promise.all([

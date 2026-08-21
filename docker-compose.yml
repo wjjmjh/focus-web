@@ -32,7 +32,6 @@ services:
       DATABASE_URL: postgres://focus:focus@db:5432/focus
       S3_ENDPOINT: http://seaweedfs:8333
       S3_BUCKET: focus-files
-      MAX_FILE_SIZE: 200mb
     ports:
       # Also reachable from the Vite dev server's /api proxy.
       - "3001:3001"
