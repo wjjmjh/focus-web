@@ -292,6 +292,7 @@ export async function importWorkspace(preview: ImportPreview): Promise<void> {
   const currentAttachments = await db.attachments.toArray();
   for (const a of currentAttachments) {
     await storage.delete(a.storageKey).catch(() => undefined);
+    if (a.thumbKey) await storage.delete(a.thumbKey).catch(() => undefined);
   }
 
   await db.transaction(
