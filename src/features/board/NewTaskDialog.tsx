@@ -1,6 +1,6 @@
 import { Paperclip, X } from "lucide-react";
-import { useRef, useState } from "react";
-import { addAttachment, formatBytes } from "../../services/attachmentService";
+import { useEffect, useRef, useState } from "react";
+import { addAttachment, formatBytes, isMediaType } from "../../services/attachmentService";
 import { createTask } from "../../services/taskService";
 import { Dialog } from "../../shared/components/Dialog";
 import { DropOverlay } from "../../shared/components/DropOverlay";
@@ -10,6 +10,7 @@ import { PrioritySlider } from "../../shared/components/PrioritySlider";
 import type { Priority, TaskStatus } from "../../shared/types";
 import { reportError } from "../../store/uiStore";
 import { TagListEditor } from "../tasks/TagPicker";
+import type { PendingUpload } from "../tasks/uploads";
 import { COLUMN_TITLES } from "./Column";
 
 interface NewTaskDialogProps {
@@ -24,9 +25,31 @@ export function NewTaskDialog({ projectId, status, onClose }: NewTaskDialogProps
   const [priority, setPriority] = useState<Priority>("none");
   const [dueDate, setDueDate] = useState("");
   const [tagIds, setTagIds] = useState<string[]>([]);
-  const [files, setFiles] = useState<File[]>([]);
+  // Staged uploads, tagged with the section they were added from — the same
+  // media/file split the task panel uses; uploaded after the task exists.
+  const [pending, setPending] = useState<PendingUpload[]>([]);
   const fileInput = useRef<HTMLInputElement>(null);
-  const { dragging, dropProps } = useFileDrop((dropped) => setFiles((fs) => [...fs, ...dropped]));
+  const mediaInput = useRef<HTMLInputElement>(null);
+
+  const stageAsFiles = (files: File[]) =>
+    setPending((p) => [...p, ...files.map((file) => ({ file, kind: "file" as const }))]);
+  // Only images and videos can be shown in the gallery; anything else
+  // dropped on Media is staged as a plain attachment instead.
+  const stageAsMedia = (files: File[]) =>
+    setPending((p) => [
+      ...p,
+      ...files.map((file) => ({
+        file,
+        kind: isMediaType(file.type) ? ("media" as const) : ("file" as const),
+      })),
+    ]);
+  const removePending = (item: PendingUpload) => setPending((p) => p.filter((q) => q !== item));
+
+  const mediaDrop = useFileDrop(stageAsMedia);
+  const fileDrop = useFileDrop(stageAsFiles);
+
+  const media = pending.filter((p) => p.kind === "media");
+  const files = pending.filter((p) => p.kind === "file");
 
   const submit = async () => {
     if (!title.trim()) return;
@@ -38,9 +61,9 @@ export function NewTaskDialog({ projectId, status, onClose }: NewTaskDialogProps
         dueDate: dueDate || undefined,
         tagIds,
       });
-      for (const file of files) {
+      for (const { file, kind } of pending) {
         try {
-          await addAttachment(task.id, file);
+          await addAttachment(task.id, file, kind);
         } catch (err) {
           reportError(err, `"${file.name}" could not be saved.`);
         }
@@ -57,10 +80,8 @@ export function NewTaskDialog({ projectId, status, onClose }: NewTaskDialogProps
           e.preventDefault();
           void submit();
         }}
-        className="relative space-y-4"
-        {...dropProps}
+        className="space-y-4"
       >
-        {dragging && <DropOverlay label="Drop to attach" />}
         <input
           autoFocus
           value={title}
@@ -104,23 +125,63 @@ export function NewTaskDialog({ projectId, status, onClose }: NewTaskDialogProps
           <TagListEditor tagIds={tagIds} onChange={setTagIds} projectId={projectId} />
         </div>
 
-        <div>
+        <div className="relative -m-2 rounded-lg p-2" {...mediaDrop.dropProps}>
+          {mediaDrop.dragging && <DropOverlay label="Drop to add as media" />}
+          <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-zinc-400">
+            Media
+          </span>
+          {media.length > 0 && (
+            <div className="mb-1 grid grid-cols-3 gap-2">
+              {media.map((item, i) => (
+                <StagedMediaTile
+                  key={`${item.file.name}-${i}`}
+                  item={item}
+                  onRemove={() => removePending(item)}
+                />
+              ))}
+            </div>
+          )}
+          <input
+            ref={mediaInput}
+            type="file"
+            multiple
+            accept="image/*,video/*"
+            onChange={(e) => {
+              const picked = Array.from(e.target.files ?? []);
+              if (picked.length > 0) stageAsMedia(picked);
+              e.target.value = "";
+            }}
+            className="hidden"
+            aria-label="Add media"
+          />
+          <button
+            type="button"
+            onClick={() => mediaInput.current?.click()}
+            className="text-sm text-emerald-400 hover:underline"
+          >
+            + Add media
+          </button>
+          <span className="ml-2 text-xs text-zinc-500">or drop images / videos here</span>
+        </div>
+
+        <div className="relative -m-2 rounded-lg p-2" {...fileDrop.dropProps}>
+          {fileDrop.dragging && <DropOverlay label="Drop to attach as a file" />}
           <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-zinc-400">
             Attachments
           </span>
           {files.length > 0 && (
             <ul className="mb-1 space-y-1">
-              {files.map((file, i) => (
-                <li key={`${file.name}-${i}`} className="flex items-center gap-2 text-sm">
+              {files.map((item, i) => (
+                <li key={`${item.file.name}-${i}`} className="flex items-center gap-2 text-sm">
                   <Paperclip className="h-3.5 w-3.5 shrink-0 text-zinc-400" aria-hidden />
-                  <span className="truncate text-zinc-300">{file.name}</span>
+                  <span className="truncate text-zinc-300">{item.file.name}</span>
                   <span className="ml-auto shrink-0 text-xs text-zinc-400">
-                    {formatBytes(file.size)}
+                    {formatBytes(item.file.size)}
                   </span>
                   <button
                     type="button"
-                    aria-label={`Remove ${file.name}`}
-                    onClick={() => setFiles((fs) => fs.filter((_, j) => j !== i))}
+                    aria-label={`Remove ${item.file.name}`}
+                    onClick={() => removePending(item)}
                     className="shrink-0 text-zinc-400 hover:text-red-400"
                   >
                     <X className="h-3.5 w-3.5" />
@@ -137,7 +198,7 @@ export function NewTaskDialog({ projectId, status, onClose }: NewTaskDialogProps
               // Copy out of the live FileList before clearing the input,
               // otherwise the deferred state updater sees an empty list.
               const picked = Array.from(e.target.files ?? []);
-              if (picked.length > 0) setFiles((fs) => [...fs, ...picked]);
+              if (picked.length > 0) stageAsFiles(picked);
               e.target.value = "";
             }}
             className="hidden"
@@ -171,5 +232,43 @@ export function NewTaskDialog({ projectId, status, onClose }: NewTaskDialogProps
         </div>
       </form>
     </Dialog>
+  );
+}
+
+/** Preview of a staged (not yet uploaded) image or video, with remove. */
+function StagedMediaTile({ item, onRemove }: { item: PendingUpload; onRemove: () => void }) {
+  // Created in an effect (not useMemo): StrictMode's mount-cleanup-remount
+  // would otherwise revoke the memoized URL and leave a dead reference.
+  const [url, setUrl] = useState<string>();
+  useEffect(() => {
+    const objectUrl = URL.createObjectURL(item.file);
+    setUrl(objectUrl);
+    return () => URL.revokeObjectURL(objectUrl);
+  }, [item.file]);
+  const video = item.file.type.startsWith("video/");
+  return (
+    <div className="group relative aspect-square overflow-hidden rounded-lg border border-edge bg-well">
+      {url &&
+        (video ? (
+          <video
+            src={url}
+            muted
+            playsInline
+            preload="metadata"
+            className="h-full w-full object-cover"
+          />
+        ) : (
+          <img src={url} alt={item.file.name} className="h-full w-full object-cover" />
+        ))}
+      <button
+        type="button"
+        aria-label={`Remove ${item.file.name}`}
+        title={`Remove ${item.file.name}`}
+        onClick={onRemove}
+        className="invisible absolute right-1 top-1 rounded-md bg-black/60 p-1 text-zinc-200 hover:text-red-400 group-hover:visible"
+      >
+        <X className="h-3.5 w-3.5" />
+      </button>
+    </div>
   );
 }
