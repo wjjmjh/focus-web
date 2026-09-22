@@ -8,46 +8,36 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+// ensureSchema runs EVERY migration statement on EVERY boot, atomically,
+// under one advisory lock. There is deliberately no version bookkeeping:
+// the previous position-keyed gating (version = index+1) silently skipped
+// statements that were inserted mid-list, because a long-lived database
+// had already recorded those version numbers as applied — while every
+// disposable test stack started fresh, ran the full list, and stayed
+// green. Running the whole list always makes schema drift self-healing.
+//
+// The contract this relies on: every statement in `migrations` MUST be
+// idempotent (IF NOT EXISTS / DROP ... IF EXISTS / guarded UPDATE or
+// DELETE). A statement that cannot be expressed idempotently needs its
+// own guarded check, not a version number.
+//
+// The legacy schema_migrations table is no longer read or written; it is
+// left in place on databases that have it.
 func ensureSchema(ctx context.Context, pool *pgxpool.Pool) error {
-	if _, err := pool.Exec(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
-		version    int PRIMARY KEY,
-		applied_at timestamptz NOT NULL DEFAULT now()
-	)`); err != nil {
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(7452901)"); err != nil {
 		return err
 	}
 	for i, stmt := range migrations {
-		version := i + 1
-		tx, err := pool.Begin(ctx)
-		if err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(7452901)"); err != nil {
-			_ = tx.Rollback(ctx)
-			return err
-		}
-		var done bool
-		if err := tx.QueryRow(ctx,
-			"SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version = $1)", version).Scan(&done); err != nil {
-			_ = tx.Rollback(ctx)
-			return err
-		}
-		if done {
-			_ = tx.Rollback(ctx)
-			continue
-		}
 		if _, err := tx.Exec(ctx, stmt); err != nil {
-			_ = tx.Rollback(ctx)
-			return fmt.Errorf("migration %d: %w", version, err)
-		}
-		if _, err := tx.Exec(ctx, "INSERT INTO schema_migrations (version) VALUES ($1)", version); err != nil {
-			_ = tx.Rollback(ctx)
-			return err
-		}
-		if err := tx.Commit(ctx); err != nil {
-			return err
+			return fmt.Errorf("migration %d: %w", i+1, err)
 		}
 	}
-	return nil
+	return tx.Commit(ctx)
 }
 
 var migrations = []string{

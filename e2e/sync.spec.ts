@@ -48,6 +48,15 @@ async function createProject(page: Page, name: string) {
   await expect(page.getByRole("heading", { name })).toBeVisible();
 }
 
+/** The chip is quiet by default: "synced" is asserted through the state
+ * attribute the wrapper always carries, since a healthy engine shows no
+ * visible chrome at all. */
+async function expectSynced(page: Page, timeout = 40000) {
+  await expect(
+    page.getByRole("complementary").locator("[data-sync-state]"),
+  ).toHaveAttribute("data-sync-state", "synced", { timeout });
+}
+
 async function addTask(page: Page, columnName: string, title: string) {
   await page
     .getByRole("region", { name: `${columnName} column` })
@@ -101,9 +110,7 @@ test("offline edits queue and flush on reconnect", async ({ browser }) => {
   await a.setOffline(false);
   // Manual "sync now" plus the retry loop both drain the queue.
   await chip.click();
-  await expect(pageA.getByRole("complementary").getByText(/^Synced$/)).toBeVisible({
-    timeout: 40000,
-  });
+  await expectSynced(pageA);
 
   // A fresh context proves the server has it, not just the local replica.
   const b = await browser.newContext();
@@ -181,9 +188,7 @@ test("two tabs of one account survive a restore: adoption + new work syncs (U01)
   // never stick as unsendable or get misclassified as pre-restore work.
   await tabB.getByRole("link", { name: /Replacement/ }).click();
   await addTask(tabB, "Backlog", "Post-restore work");
-  await expect(tabB.getByRole("complementary").getByText(/^Synced$/)).toBeVisible({
-    timeout: 40000,
-  });
+  await expectSynced(tabB);
   // Nothing was set aside.
   await expect(tabB.getByText(/set aside/)).toHaveCount(0);
 
@@ -230,9 +235,7 @@ test("a delayed delta released after newer state cannot roll a tab back (Z01)", 
     await title.fill(to);
     await title.blur();
     await page.keyboard.press("Escape");
-    await expect(
-      page.getByRole("complementary").getByText(/^Synced$/),
-    ).toBeVisible({ timeout: 40000 });
+    await expectSynced(page);
   };
 
   // Update variant: A's trapped delta carries "v2"; B then advances to "v3".
@@ -265,9 +268,7 @@ test("a delayed delta released after newer state cannot roll a tab back (Z01)", 
   await releaseStale!();
   await tabA.waitForTimeout(1500);
   await expect(tabA.getByText(/subject v/)).toHaveCount(0);
-  await expect(
-    tabA.getByRole("complementary").getByText(/^Synced$/),
-  ).toBeVisible({ timeout: 40000 });
+  await expectSynced(tabA);
   await ctx.close();
 });
 
@@ -341,9 +342,7 @@ test("snapshot completion after newer state keeps the shared cursor monotonic (A
     await title.fill(to);
     await title.blur();
     await page.keyboard.press("Escape");
-    await expect(
-      page.getByRole("complementary").getByText(/^Synced$/),
-    ).toBeVisible({ timeout: 40000 });
+    await expectSynced(page);
   };
 
   // Tab B's edit makes the server signal tab A, whose catch-up now traps a

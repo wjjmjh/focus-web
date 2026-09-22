@@ -194,4 +194,19 @@ curl -s -b $A $B/api/sync/snapshot | grep -q '"restored task"' && fail "cascade 
 # R09: the app CSP permits the zip worker
 curl -sI $B/ | grep -qi "worker-src 'self' blob:" || fail "R09 worker-src missing from CSP"
 
+# Second boot against a NON-EMPTY database: every migration statement must
+# be idempotent, and a restart must leave a working schema. This is the
+# incident class where positional version gating skipped mid-list inserts
+# on long-lived volumes while every fresh test stack stayed green.
+docker compose -p $PROJECT -f docker-compose.yml -f /tmp/focus-acceptance-override.yml restart api >/dev/null 2>&1
+for i in $(seq 1 30); do
+  curl -sf $B/api/health >/dev/null 2>&1 && break
+  sleep 1
+done
+curl -sf $B/api/health >/dev/null || fail "second boot: api did not come back"
+SB=eeeeeeee-1111-4111-8111-111111111111
+R=$(push $A $GA2 "[{\"table\":\"projects\",\"op\":\"put\",\"key\":\"$SB\",\"data\":{\"id\":\"$SB\",\"name\":\"second boot\",\"createdAt\":\"$NOW\",\"updatedAt\":\"$NOW\"},\"baseVersion\":0}]")
+echo "$R" | grep -q '"conflicts":\[\]' || fail "second-boot push failed: $R"
+push $A $GA2 "[{\"table\":\"projects\",\"op\":\"delete\",\"key\":\"$SB\"}]" >/dev/null
+
 echo "acceptance: all checks passed"
