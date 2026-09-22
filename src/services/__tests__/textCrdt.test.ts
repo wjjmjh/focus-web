@@ -86,3 +86,47 @@ describe("text CRDT", () => {
     expect(textOf(mergeCrdt(a, a))).toBe("same but different");
   });
 });
+
+describe("unicode edits (code points beyond the BMP)", () => {
+  const roundTrip = (before: string, after: string) => {
+    const doc = crdtFromText(before);
+    return textOf(applyTextEdit(doc, before, after));
+  };
+
+  // The three cases reproduced in the repository review.
+  it("deletes a lone emoji", () => {
+    expect(roundTrip("😀", "")).toBe("");
+  });
+  it("replaces text after an emoji", () => {
+    expect(roundTrip("😀a", "😀b")).toBe("😀b");
+  });
+  it("appends after a trailing emoji", () => {
+    expect(roundTrip("Hi 😀", "Hi 😀!")).toBe("Hi 😀!");
+  });
+
+  it("handles skin tones, ZWJ sequences, flags, and combining marks", () => {
+    expect(roundTrip("👍🏽 ok", "👍🏽 done")).toBe("👍🏽 done");
+    expect(roundTrip("a👩‍👩‍👧‍👦b", "ab")).toBe("ab");
+    expect(roundTrip("🇩🇪 plan", "🇩🇪 plan!")).toBe("🇩🇪 plan!");
+    expect(roundTrip("café", "cafés")).toBe("cafés");
+    expect(roundTrip("中文說明", "中文的說明")).toBe("中文的說明");
+  });
+
+  it("inserts into the middle of emoji-heavy text", () => {
+    expect(roundTrip("🎯🎯🎯", "🎯🎯X🎯")).toBe("🎯🎯X🎯");
+  });
+
+  it("merges concurrent emoji edits convergently", () => {
+    const base = crdtFromText("plan 😀 done");
+    const a = applyTextEdit(base, "plan 😀 done", "plan 😀🎉 done");
+    const b = applyTextEdit(base, "plan 😀 done", "plan 😀 done!");
+    expect(textOf(mergeCrdt(a, b))).toBe(textOf(mergeCrdt(b, a)));
+    expect(textOf(mergeCrdt(a, b))).toBe("plan 😀🎉 done!");
+  });
+
+  it("degrades to a partial edit instead of crashing on a stale caller", () => {
+    const doc = crdtFromText("ab");
+    // oldText claims more characters than the document has.
+    expect(() => applyTextEdit(doc, "abcd", "x")).not.toThrow();
+  });
+});

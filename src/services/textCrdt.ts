@@ -22,9 +22,16 @@ import type { TextCrdtElement } from "../shared/types";
 
 const DIGITS = "0123456789abcdefghijklmnopqrstuvwxyz";
 
-/** Random per-window site id; part of every position this window creates. */
-const SITE = Array.from({ length: 4 }, () => DIGITS[Math.floor(Math.random() * 36)]).join("");
+/**
+ * Random per-window site id; part of every position this window creates.
+ * Ten base-36 characters (~3.7e15 values) make a birthday collision between
+ * two windows practically impossible (C08).
+ */
+const SITE = Array.from({ length: 10 }, () => DIGITS[Math.floor(Math.random() * 36)]).join("");
 let seq = 0;
+
+/** Documents larger than this refuse further edits instead of degrading. */
+export const MAX_TEXT_CHARS = 100_000;
 
 function uniqueSuffix(): string {
   seq += 1;
@@ -77,16 +84,30 @@ export function textOf(doc: TextCrdtElement[]): string {
   return out;
 }
 
-/** Builds a fresh document from plain text (used for legacy descriptions). */
+/**
+ * Builds a fresh document from plain text (used for legacy descriptions).
+ * Deterministic: positions depend only on the text, never on the device, so
+ * two replicas independently converting the same legacy description produce
+ * identical elements and merging them cannot duplicate the text (C08).
+ */
 export function crdtFromText(text: string): TextCrdtElement[] {
+  assertTextSize(text);
   const doc: TextCrdtElement[] = [];
   let left = "";
+  let index = 0;
   for (const ch of text) {
-    const p = allocBetween(left, "");
+    const p = midpoint(left, "") + "0legacy" + index.toString(36).padStart(6, "0");
     doc.push({ p, c: ch });
     left = p;
+    index++;
   }
   return doc;
+}
+
+function assertTextSize(text: string): void {
+  if (text.length > MAX_TEXT_CHARS) {
+    throw new Error("This description is too long to be saved.");
+  }
 }
 
 /**
@@ -99,25 +120,32 @@ export function applyTextEdit(
   oldText: string,
   newText: string,
 ): TextCrdtElement[] {
+  assertTextSize(newText);
+  // Elements hold one code point each (crdtFromText iterates code points),
+  // so the diff must use the same unit. UTF-16 indexes would split
+  // surrogate pairs: emoji edits then tombstone the wrong elements or
+  // insert at the wrong offset.
+  const oldChars = [...oldText];
+  const newChars = [...newText];
   // Diff as one replaced span: common prefix + common suffix.
   let prefix = 0;
   while (
-    prefix < oldText.length &&
-    prefix < newText.length &&
-    oldText[prefix] === newText[prefix]
+    prefix < oldChars.length &&
+    prefix < newChars.length &&
+    oldChars[prefix] === newChars[prefix]
   ) {
     prefix++;
   }
   let suffix = 0;
   while (
-    suffix < oldText.length - prefix &&
-    suffix < newText.length - prefix &&
-    oldText[oldText.length - 1 - suffix] === newText[newText.length - 1 - suffix]
+    suffix < oldChars.length - prefix &&
+    suffix < newChars.length - prefix &&
+    oldChars[oldChars.length - 1 - suffix] === newChars[newChars.length - 1 - suffix]
   ) {
     suffix++;
   }
-  const deleteCount = oldText.length - prefix - suffix;
-  const inserted = newText.slice(prefix, newText.length - suffix);
+  const deleteCount = oldChars.length - prefix - suffix;
+  const inserted = newChars.slice(prefix, newChars.length - suffix);
 
   const next = doc.map((el) => ({ ...el }));
   // Map visible index → full index.
@@ -127,7 +155,10 @@ export function applyTextEdit(
   });
 
   for (let k = 0; k < deleteCount; k++) {
-    next[visible[prefix + k]].d = 1;
+    const idx = visible[prefix + k];
+    // A stale caller (doc no longer matching oldText) must degrade to a
+    // partial edit, never crash the editor.
+    if (idx !== undefined) next[idx].d = 1;
   }
 
   if (inserted.length > 0) {
@@ -138,6 +169,7 @@ export function applyTextEdit(
     const rightP = next[leftFull + 1]?.p ?? "";
     const fresh: TextCrdtElement[] = [];
     for (const ch of inserted) {
+      // (inserted is a code-point array, matching one element per point.)
       const p = allocBetween(leftP, rightP);
       fresh.push({ p, c: ch });
       leftP = p;

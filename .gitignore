@@ -25,3 +25,7 @@ dist-ssr
 
 # misc
 /foo
+desktop/release
+desktop/node_modules
+test-results
+playwright-report

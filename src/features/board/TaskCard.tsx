@@ -1,6 +1,6 @@
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Archive, Pause, Paperclip, Play, RotateCcw, Timer, Trash2 } from "lucide-react";
+import { Archive, GripVertical, Pause, Paperclip, Play, RotateCcw, Timer, Trash2 } from "lucide-react";
 import { useState } from "react";
 import type { FocusSession, Tag, Task } from "../../shared/types";
 import { PriorityBadge } from "../../shared/components/PriorityBadge";
@@ -13,7 +13,7 @@ import {
   resumeFocus,
   sumSessions,
 } from "../../services/focusService";
-import { archiveTask, deleteTask } from "../../services/taskService";
+import { archiveTask, deleteTask, restoreTask } from "../../services/taskService";
 import { dueState, formatDuration } from "../../shared/utils/time";
 import { lastDragEndedAt, reportError, useUiStore } from "../../store/uiStore";
 
@@ -37,10 +37,26 @@ export function TaskCard({ data }: { data: TaskCardData }) {
       // in-column slot stays as an empty gap (invisible keeps the layout box
       // so dnd-kit can still measure it).
       className={isDragging ? "invisible" : undefined}
-      {...attributes}
+      // Pointer drags start anywhere on the card (unchanged feel); the
+      // keyboard drag lives on the explicit handle below so Enter on the
+      // card can open it instead of grabbing it (U04).
       {...listeners}
     >
-      <TaskCardContent data={data} />
+      <TaskCardContent
+        data={data}
+        dragHandle={
+          <span
+            {...attributes}
+            {...listeners}
+            role="button"
+            aria-label={`Move ${data.task.title} (space to lift, arrows to move)`}
+            title="Move (keyboard: space, then arrows)"
+            className="hidden cursor-grab rounded p-0.5 text-zinc-500 hover:text-zinc-300 focus-visible:text-zinc-200 group-hover:inline-flex group-focus-within:inline-flex"
+          >
+            <GripVertical className="h-3.5 w-3.5" aria-hidden />
+          </span>
+        }
+      />
     </div>
   );
 }
@@ -52,12 +68,21 @@ const isolate = {
   onClick: (e: React.MouseEvent) => e.stopPropagation(),
 };
 
-export function TaskCardContent({ data }: { data: TaskCardData }) {
+export function TaskCardContent({
+  data,
+  dragHandle,
+}: {
+  data: TaskCardData;
+  dragHandle?: React.ReactNode;
+}) {
   const { task, tags, sessions, attachmentCount } = data;
   const openTask = useUiStore((s) => s.openTask);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [confirmingReset, setConfirmingReset] = useState(false);
-  const due = task.dueDate ? dueState(task.dueDate) : undefined;
+  // Re-evaluated every minute so "due today" flips at midnight without
+  // needing another data change to re-render the card (C10).
+  const dueNow = useNow(60_000);
+  const due = task.dueDate ? dueState(task.dueDate, dueNow) : undefined;
   const hasOpenSession = sessions.some((s) => s.endedAt === undefined);
   const focusMs = sumSessions(sessions);
   const paused = task.status === "focus" && task.focusPaused === true;
@@ -65,6 +90,15 @@ export function TaskCardContent({ data }: { data: TaskCardData }) {
   return (
     <div
       role="button"
+      tabIndex={0}
+      onKeyDown={(e) => {
+        // Keyboard users open the card directly; the drag handle owns the
+        // keyboard drag interaction (U04).
+        if (e.key === "Enter" && e.target === e.currentTarget) {
+          e.preventDefault();
+          openTask(task.id);
+        }
+      }}
       onClick={() => {
         // A drag's trailing click event must not open the panel.
         if (Date.now() - lastDragEndedAt < 250) return;
@@ -75,7 +109,7 @@ export function TaskCardContent({ data }: { data: TaskCardData }) {
       }`}
     >
       <div
-        className="absolute right-1.5 top-1.5 hidden items-center gap-0.5 rounded-lg bg-card/95 px-0.5 py-0.5 ring-1 ring-edge group-hover:flex"
+        className="absolute right-1.5 top-1.5 hidden items-center gap-0.5 rounded-lg bg-card/95 px-0.5 py-0.5 ring-1 ring-edge group-hover:flex group-focus-within:flex pointer-coarse:flex"
         {...isolate}
       >
         {task.status === "focus" &&
@@ -114,9 +148,18 @@ export function TaskCardContent({ data }: { data: TaskCardData }) {
           <CardIconButton
             label={`Archive ${task.title}`}
             onAct={() =>
-              void archiveTask(task.id).catch((err) =>
-                reportError(err, "The task could not be archived."),
-              )
+              void archiveTask(task.id)
+                .then(() =>
+                  useUiStore.getState().showNotice({
+                    message: "Task archived",
+                    actionLabel: "Undo",
+                    onAction: () =>
+                      void restoreTask(task.id).catch((err) =>
+                        reportError(err, "The task could not be restored."),
+                      ),
+                  }),
+                )
+                .catch((err) => reportError(err, "The task could not be archived."))
             }
           >
             <Archive className="h-3.5 w-3.5" />
@@ -137,6 +180,7 @@ export function TaskCardContent({ data }: { data: TaskCardData }) {
         }`}
       >
         {task.title}
+        {dragHandle && <span className="float-right ml-1" {...isolate}>{dragHandle}</span>}
       </p>
       {(task.priority !== "none" || tags.length > 0) && (
         <div className="mt-2 flex flex-wrap items-center gap-1.5">

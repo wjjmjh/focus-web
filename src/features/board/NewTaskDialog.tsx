@@ -7,11 +7,16 @@ import { DropOverlay } from "../../shared/components/DropOverlay";
 import { useFileDrop } from "../../shared/hooks/useFileDrop";
 import { DueDatePicker } from "../../shared/components/DueDatePicker";
 import { PrioritySlider } from "../../shared/components/PrioritySlider";
-import type { Priority, TaskStatus } from "../../shared/types";
+import type { AttachmentKind, Priority, TaskStatus } from "../../shared/types";
 import { reportError } from "../../store/uiStore";
 import { TagListEditor } from "../tasks/TagPicker";
-import type { PendingUpload } from "../tasks/uploads";
-import { COLUMN_TITLES } from "./Column";
+
+/** A staged file: chosen in the dialog, uploaded after the task exists. */
+interface StagedFile {
+  file: File;
+  kind: AttachmentKind;
+}
+import { COLUMN_TITLES } from "./columns";
 
 interface NewTaskDialogProps {
   projectId: string;
@@ -27,7 +32,7 @@ export function NewTaskDialog({ projectId, status, onClose }: NewTaskDialogProps
   const [tagIds, setTagIds] = useState<string[]>([]);
   // Staged uploads, tagged with the section they were added from — the same
   // media/file split the task panel uses; uploaded after the task exists.
-  const [pending, setPending] = useState<PendingUpload[]>([]);
+  const [pending, setPending] = useState<StagedFile[]>([]);
   const fileInput = useRef<HTMLInputElement>(null);
   const mediaInput = useRef<HTMLInputElement>(null);
 
@@ -43,7 +48,7 @@ export function NewTaskDialog({ projectId, status, onClose }: NewTaskDialogProps
         kind: isMediaType(file.type) ? ("media" as const) : ("file" as const),
       })),
     ]);
-  const removePending = (item: PendingUpload) => setPending((p) => p.filter((q) => q !== item));
+  const removePending = (item: StagedFile) => setPending((p) => p.filter((q) => q !== item));
 
   const mediaDrop = useFileDrop(stageAsMedia);
   const fileDrop = useFileDrop(stageAsFiles);
@@ -51,25 +56,32 @@ export function NewTaskDialog({ projectId, status, onClose }: NewTaskDialogProps
   const media = pending.filter((p) => p.kind === "media");
   const files = pending.filter((p) => p.kind === "file");
 
+  const [saving, setSaving] = useState(false);
   const submit = async () => {
-    if (!title.trim()) return;
-    onClose();
+    if (!title.trim() || saving) return;
+    setSaving(true);
+    let task;
     try {
-      const task = await createTask(projectId, title, status, {
+      // The dialog stays open until the task is committed locally, so a
+      // failure never discards the visible draft or its staged files (C10).
+      task = await createTask(projectId, title, status, {
         priority,
         description,
         dueDate: dueDate || undefined,
         tagIds,
       });
-      for (const { file, kind } of pending) {
-        try {
-          await addAttachment(task.id, file, kind);
-        } catch (err) {
-          reportError(err, `"${file.name}" could not be saved.`);
-        }
-      }
     } catch (err) {
-      reportError(err, "The task could not be created.");
+      setSaving(false);
+      reportError(err, "The task could not be created. Your draft is still here.");
+      return;
+    }
+    onClose();
+    for (const { file, kind } of pending) {
+      try {
+        await addAttachment(task.id, file, kind);
+      } catch (err) {
+        reportError(err, `"${file.name}" could not be saved.`);
+      }
     }
   };
 
@@ -224,7 +236,7 @@ export function NewTaskDialog({ projectId, status, onClose }: NewTaskDialogProps
           </button>
           <button
             type="submit"
-            disabled={!title.trim()}
+            disabled={!title.trim() || saving}
             className="rounded-lg bg-white px-3 py-1.5 text-sm font-medium text-zinc-900 hover:bg-zinc-300 disabled:opacity-50"
           >
             Add task
@@ -236,7 +248,7 @@ export function NewTaskDialog({ projectId, status, onClose }: NewTaskDialogProps
 }
 
 /** Preview of a staged (not yet uploaded) image or video, with remove. */
-function StagedMediaTile({ item, onRemove }: { item: PendingUpload; onRemove: () => void }) {
+function StagedMediaTile({ item, onRemove }: { item: StagedFile; onRemove: () => void }) {
   // Created in an effect (not useMemo): StrictMode's mount-cleanup-remount
   // would otherwise revoke the memoized URL and leave a dead reference.
   const [url, setUrl] = useState<string>();
@@ -265,7 +277,7 @@ function StagedMediaTile({ item, onRemove }: { item: PendingUpload; onRemove: ()
         aria-label={`Remove ${item.file.name}`}
         title={`Remove ${item.file.name}`}
         onClick={onRemove}
-        className="invisible absolute right-1 top-1 rounded-md bg-black/60 p-1 text-zinc-200 hover:text-red-400 group-hover:visible"
+        className="invisible absolute right-1 top-1 rounded-md bg-black/60 p-1 text-zinc-200 hover:text-red-400 group-hover:visible group-focus-within:visible pointer-coarse:visible"
       >
         <X className="h-3.5 w-3.5" />
       </button>

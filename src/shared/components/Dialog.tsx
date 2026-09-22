@@ -1,4 +1,5 @@
 import { useEffect, useRef, type ReactNode } from "react";
+import { trapTab } from "./focusTrap";
 
 interface DialogProps {
   title: string;
@@ -6,11 +7,15 @@ interface DialogProps {
   children: ReactNode;
 }
 
+
 export function Dialog({ title, onClose, children }: DialogProps) {
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    // Focus returns to the opener when the dialog closes (U03).
+    const opener = document.activeElement as HTMLElement | null;
     const onKey = (e: KeyboardEvent) => {
+      if (ref.current) trapTab(ref.current, e);
       if (e.key === "Escape") {
         // An open picker popover owns this Escape (both handlers listen on
         // window in the capture phase, so stopPropagation cannot arbitrate).
@@ -25,7 +30,10 @@ export function Dialog({ title, onClose, children }: DialogProps) {
     if (ref.current && !ref.current.contains(document.activeElement)) {
       ref.current.focus();
     }
-    return () => window.removeEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      opener?.focus?.();
+    };
   }, [onClose]);
 
   return (

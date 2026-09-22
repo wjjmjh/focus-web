@@ -1,12 +1,8 @@
 import type { Priority } from "../types";
 
-export const PRIORITY_META: Record<Priority, { label: string; dot: string; text: string }> = {
-  critical: { label: "Critical", dot: "bg-red-400", text: "text-red-400" },
-  high: { label: "High", dot: "bg-orange-400", text: "text-orange-400" },
-  medium: { label: "Medium", dot: "bg-amber-300", text: "text-amber-300" },
-  low: { label: "Low", dot: "bg-sky-400", text: "text-sky-400" },
-  none: { label: "None", dot: "bg-zinc-600", text: "text-zinc-500" },
-};
+// Re-exported for existing importers; the definition lives in shared/priority (A9).
+export { PRIORITY_META } from "../priority";
+import { PRIORITY_META } from "../priority";
 
 export function PriorityBadge({ priority }: { priority: Priority }) {
   if (priority === "none") return null;

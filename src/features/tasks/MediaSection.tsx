@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { db } from "../../db/database";
 import { attachmentUrl, isMediaAttachment } from "../../services/attachmentService";
 import { DropOverlay } from "../../shared/components/DropOverlay";
+import { MediaLightbox } from "../../shared/components/MediaLightbox";
 import { useFileDrop } from "../../shared/hooks/useFileDrop";
 import type { Attachment } from "../../shared/types";
 import type { PendingUpload } from "./uploads";
@@ -39,17 +40,6 @@ export function MediaSection({
   const uploadingMedia = uploading.filter((u) => u.kind === "media");
   const { dragging, dropProps } = useFileDrop(onAdd);
 
-  useEffect(() => {
-    if (!viewing) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        setViewing(undefined);
-      }
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [viewing]);
 
   return (
     <div className="relative -m-2 rounded-lg p-2" {...dropProps}>
@@ -63,11 +53,13 @@ export function MediaSection({
             onRemove={() => onRemove(a.id)}
           />
         ))}
-        {uploadingMedia.map(({ file }, i) => (
+        {uploadingMedia.map((u, i) => (
           <PendingMediaTile
-            key={`${file.name}-${i}`}
-            file={file}
-            onView={(url, video) => setViewing({ url, video, name: file.name })}
+            key={`${u.file.name}-${i}`}
+            file={u.file}
+            progress={u.progress}
+            onCancel={u.cancel}
+            onView={(url, video) => setViewing({ url, video, name: u.file.name })}
           />
         ))}
       </div>
@@ -75,39 +67,12 @@ export function MediaSection({
       <span className="ml-2 text-xs text-zinc-500">or drop images / videos here</span>
 
       {viewing && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-6"
-          onClick={() => setViewing(undefined)}
-          role="dialog"
-          aria-label={viewing.name}
-        >
-          <a
-            href={viewing.url}
-            download={viewing.name}
-            onClick={(e) => e.stopPropagation()}
-            aria-label={`Download ${viewing.name}`}
-            className="absolute right-4 top-4 flex items-center gap-1.5 rounded-lg bg-white/10 px-3 py-1.5 text-sm text-zinc-100 hover:bg-white/20"
-          >
-            <Download className="h-4 w-4" aria-hidden />
-            Download
-          </a>
-          {viewing.video ? (
-            <video
-              src={viewing.url}
-              controls
-              autoPlay
-              className="max-h-full max-w-full rounded-lg"
-              onClick={(e) => e.stopPropagation()}
-            />
-          ) : (
-            <img
-              src={viewing.url}
-              alt={viewing.name}
-              className="max-h-full max-w-full rounded-lg object-contain"
-              onClick={(e) => e.stopPropagation()}
-            />
-          )}
-        </div>
+        <MediaLightbox
+          url={viewing.url}
+          video={viewing.video}
+          name={viewing.name}
+          onClose={() => setViewing(undefined)}
+        />
       )}
     </div>
   );
@@ -160,7 +125,7 @@ function StoredMediaTile({
             download={attachment.name}
             aria-label={`Download ${attachment.name}`}
             title={`Download ${attachment.name}`}
-            className="invisible inline-block rounded-md bg-black/60 p-1 text-zinc-200 hover:text-emerald-300 group-hover:visible"
+            className="invisible inline-block rounded-md bg-black/60 p-1 text-zinc-200 hover:text-emerald-300 group-hover:visible group-focus-within:visible pointer-coarse:visible"
           >
             <Download className="h-3.5 w-3.5" />
           </a>
@@ -175,9 +140,13 @@ function StoredMediaTile({
 
 function PendingMediaTile({
   file,
+  progress,
+  onCancel,
   onView,
 }: {
   file: File;
+  progress: number;
+  onCancel: () => void;
   onView: (url: string, video: boolean) => void;
 }) {
   // Created in an effect (not useMemo): StrictMode's mount-cleanup-remount
@@ -190,7 +159,19 @@ function PendingMediaTile({
   }, [file]);
   const video = file.type.startsWith("video/");
   return (
-    <MediaTile url={url} video={video} name={file.name} pending onView={onView} corner={null} />
+    <MediaTile
+      url={url}
+      video={video}
+      name={file.name}
+      pending
+      progress={progress}
+      onView={onView}
+      corner={
+        <TileButton label={`Cancel upload of ${file.name}`} onAct={onCancel}>
+          <X className="h-3.5 w-3.5" />
+        </TileButton>
+      }
+    />
   );
 }
 
@@ -200,6 +181,7 @@ export function MediaTile({
   video,
   name,
   pending,
+  progress,
   corner,
   onView,
 }: {
@@ -209,6 +191,8 @@ export function MediaTile({
   video: boolean;
   name: string;
   pending?: boolean;
+  /** 0..1 upload progress shown on pending tiles (D08). */
+  progress?: number;
   corner: React.ReactNode;
   onView: (url: string, video: boolean) => void;
 }) {
@@ -234,8 +218,8 @@ export function MediaTile({
         </button>
       )}
       {pending && (
-        <span className="absolute bottom-1 left-1 rounded bg-emerald-500/80 px-1 text-[10px] font-medium text-zinc-950">
-          uploading
+        <span className="absolute bottom-1 left-1 rounded bg-emerald-500/80 px-1 text-[11px] font-medium tabular-nums text-zinc-950">
+          {progress !== undefined ? `${Math.round(progress * 100)}%` : "uploading"}
         </span>
       )}
       <span className="absolute right-1 top-1 flex gap-0.5">{corner}</span>
@@ -258,7 +242,7 @@ function TileButton({
       aria-label={label}
       title={label}
       onClick={onAct}
-      className="invisible rounded-md bg-black/60 p-1 text-zinc-200 hover:text-red-400 group-hover:visible"
+      className="invisible rounded-md bg-black/60 p-1 text-zinc-200 hover:text-red-400 group-hover:visible group-focus-within:visible pointer-coarse:visible"
     >
       {children}
     </button>

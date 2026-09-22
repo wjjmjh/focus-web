@@ -1,7 +1,7 @@
 import { useLiveQuery } from "dexie-react-hooks";
-import { BarChart3, FolderKanban, LogOut, Menu, Plus, Settings } from "lucide-react";
+import { BarChart3, CalendarClock, FolderKanban, LogOut, Menu, Plus, Settings } from "lucide-react";
 import { useEffect, useState } from "react";
-import { Link, NavLink, Outlet, useNavigate } from "react-router-dom";
+import { Link, NavLink, Outlet, useNavigate, useSearchParams } from "react-router-dom";
 import { db } from "../db/database";
 import { getCurrentUser } from "../services/sync";
 import { Confetti } from "../shared/components/Confetti";
@@ -9,11 +9,16 @@ import { dragHasFiles } from "../shared/hooks/useFileDrop";
 import { useUiStore } from "../store/uiStore";
 import { BackupReminderBanner } from "../features/settings/BackupReminderBanner";
 import { ProjectDialog } from "../features/projects/ProjectMenu";
+import { Dialog } from "../shared/components/Dialog";
 import { TaskDetailPanel } from "../features/tasks/TaskDetailPanel";
 import { ErrorToast } from "./ErrorToast";
+import { SyncStatusChip } from "./SyncStatusChip";
+import { SignOutDialog } from "./SignOutDialog";
+import { CommandPalette } from "./CommandPalette";
 
 const NAV_ITEMS = [
   { to: "/", label: "Projects", icon: FolderKanban },
+  { to: "/today", label: "Today", icon: CalendarClock },
   { to: "/insights", label: "Insights", icon: BarChart3 },
   { to: "/settings", label: "Settings", icon: Settings },
 ];
@@ -28,6 +33,56 @@ export function AppShell() {
     [],
   );
   const [creating, setCreating] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  const [showShortcuts, setShowShortcuts] = useState(false);
+  const [showPalette, setShowPalette] = useState(false);
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  // The open task rides in the URL (U08): reload and shared links restore it.
+  const openTask = useUiStore((s) => s.openTask);
+  useEffect(() => {
+    const fromUrl = searchParams.get("task");
+    if (fromUrl) openTask(fromUrl);
+    // Only on mount: afterwards the store drives the URL.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const storeTask = useUiStore((s) => s.selectedTaskId);
+  useEffect(() => {
+    setSearchParams(
+      (prev) => {
+        const params = new URLSearchParams(prev);
+        if (storeTask) params.set("task", storeTask);
+        else params.delete("task");
+        return params;
+      },
+      { replace: true },
+    );
+  }, [storeTask, setSearchParams]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement;
+      if (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)
+        return;
+      if (e.key === "?" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        setShowShortcuts((v) => !v);
+      }
+    };
+    // Ctrl/Cmd-K opens the palette even from inside inputs, like editors do.
+    const onPaletteKey = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() === "k" && (e.metaKey || e.ctrlKey) && !e.altKey) {
+        e.preventDefault();
+        setShowPalette((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("keydown", onPaletteKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keydown", onPaletteKey);
+    };
+  }, []);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const selectedTaskId = useUiStore((s) => s.selectedTaskId);
   const closeTask = useUiStore((s) => s.closeTask);
@@ -74,6 +129,16 @@ export function AppShell() {
             onClick={() => setSidebarOpen(false)}
             aria-hidden
           />
+        )}
+        {sidebarOpen && (
+          <button
+            type="button"
+            onClick={() => setSidebarOpen(false)}
+            aria-label="Close navigation"
+            className="fixed right-3 top-3 z-50 rounded-lg bg-card p-2 text-zinc-300 ring-1 ring-edge md:hidden"
+          >
+            ✕
+          </button>
         )}
         <aside
           onClick={(e) => {
@@ -146,23 +211,22 @@ export function AppShell() {
               New project
             </button>
             {user && (
-              <div className="mb-3 mt-1 flex items-center gap-2 border-t border-edge-soft px-3 pt-2 text-sm text-zinc-500">
-                <span className="truncate" title={user.username}>
-                  {user.username}
-                </span>
-                <button
-                  type="button"
-                  onClick={() =>
-                    void fetch("/api/auth/logout", { method: "POST" }).finally(() =>
-                      location.reload(),
-                    )
-                  }
-                  aria-label="Sign out"
-                  title="Sign out"
-                  className="ml-auto rounded-lg p-1.5 text-zinc-500 hover:bg-white/5 hover:text-zinc-200"
-                >
-                  <LogOut className="h-4 w-4" />
-                </button>
+              <div className="mb-3 mt-1 border-t border-edge-soft pt-1">
+                <SyncStatusChip />
+                <div className="flex items-center gap-2 px-3 pt-1 text-sm text-zinc-500">
+                  <span className="truncate" title={user.username}>
+                    {user.username}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSigningOut(true)}
+                    aria-label="Sign out"
+                    title="Sign out"
+                    className="ml-auto rounded-lg p-1.5 text-zinc-500 hover:bg-white/5 hover:text-zinc-200"
+                  >
+                    <LogOut className="h-4 w-4" />
+                  </button>
+                </div>
               </div>
             )}
           </div>
@@ -178,14 +242,48 @@ export function AppShell() {
               onClick={closeTask}
               aria-hidden
             />
-            <TaskDetailPanel taskId={selectedTaskId} />
+            {/* Keyed by task: drafts, debounce timers and flush refs are
+                born and die with one task and can never leak into the next
+                one during a switch (C04). */}
+            <TaskDetailPanel key={selectedTaskId} taskId={selectedTaskId} />
           </>
         )}
       </div>
       <Confetti />
       <ErrorToast />
       {creating && <NewProjectFromSidebar onClose={() => setCreating(false)} />}
+      {signingOut && <SignOutDialog onClose={() => setSigningOut(false)} />}
+      {showShortcuts && <ShortcutsDialog onClose={() => setShowShortcuts(false)} />}
+      {showPalette && <CommandPalette onClose={() => setShowPalette(false)} />}
     </div>
+  );
+}
+
+function ShortcutsDialog({ onClose }: { onClose: () => void }) {
+  const rows: [string, string][] = [
+    ["Ctrl+K", "Search everywhere / quick capture"],
+    ["N", "New task in the hovered column"],
+    ["/", "Focus the board or archive search"],
+    ["Enter", "Open the focused card"],
+    ["Space", "Lift the focused drag handle, arrows move, space drops"],
+    ["Esc", "Close the panel or dialog"],
+    ["?", "Show or hide this help"],
+  ];
+  return (
+    <Dialog title="Keyboard shortcuts" onClose={onClose}>
+      <dl className="space-y-2">
+        {rows.map(([key, what]) => (
+          <div key={key} className="flex items-center gap-3 text-sm">
+            <dt className="w-16 shrink-0">
+              <kbd className="rounded bg-well px-2 py-0.5 font-mono text-xs text-zinc-200 ring-1 ring-edge">
+                {key}
+              </kbd>
+            </dt>
+            <dd className="text-zinc-400">{what}</dd>
+          </div>
+        ))}
+      </dl>
+    </Dialog>
   );
 }
 

@@ -13,8 +13,12 @@
     "allowImportingTsExtensions": true,
     "verbatimModuleSyntax": true,
     "moduleDetection": "force",
+    "resolveJsonModule": true,
     "noEmit": true,
     "jsx": "react-jsx",
+
+    /* Type safety (A4) */
+    "strict": true,
 
     /* Linting */
     "noUnusedLocals": true,

@@ -46,7 +46,7 @@ export function FocusHistory({ taskId }: { taskId: string }) {
             <button
               type="button"
               onClick={() => setEditing(s)}
-              className="invisible text-xs text-zinc-400 hover:text-zinc-300 group-hover:visible"
+              className="invisible text-xs text-zinc-400 hover:text-zinc-300 group-hover:visible group-focus-within:visible pointer-coarse:visible"
               aria-label="Edit session"
             >
               Edit

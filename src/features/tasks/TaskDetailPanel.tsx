@@ -2,7 +2,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { Archive, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { db } from "../../db/database";
-import { addAttachment, deleteAttachment, isMediaType } from "../../services/attachmentService";
+import { deleteAttachment, isMediaType } from "../../services/attachmentService";
 import {
   archiveTask,
   deleteTask,
@@ -14,17 +14,17 @@ import {
 import { ConfirmDialog } from "../../shared/components/Dialog";
 import { DueDatePicker } from "../../shared/components/DueDatePicker";
 import { PrioritySlider } from "../../shared/components/PrioritySlider";
-import type { AttachmentKind, Task, TaskStatus } from "../../shared/types";
+import type { AttachmentKind, Task, TaskStatus, TextCrdtElement } from "../../shared/types";
 import { TASK_STATUSES } from "../../shared/types";
 import { formatTimestamp } from "../../shared/utils/time";
 import { reportError, useUiStore } from "../../store/uiStore";
-import { COLUMN_TITLES } from "../board/Column";
+import { COLUMN_TITLES } from "../board/columns";
 import { requestMove } from "../board/requestMove";
 import { AttachmentSection } from "./AttachmentSection";
 import { MediaSection } from "./MediaSection";
 import { FocusHistory } from "./FocusHistory";
 import { TagListEditor } from "./TagPicker";
-import type { PendingUpload } from "./uploads";
+import { useUploads } from "./uploads";
 
 /** Debounce before a text edit is committed (also flushed on blur/close). */
 const TEXT_COMMIT_MS = 600;
@@ -57,6 +57,8 @@ export function TaskDetailPanel({ taskId }: { taskId: string }) {
     descriptionDirty: false,
     titleTimer: undefined as number | undefined,
     descriptionTimer: undefined as number | undefined,
+    /** Document state the current description draft was typed against (C04). */
+    descriptionBase: undefined as { text: string; crdt: TextCrdtElement[] } | undefined,
   });
   const taskRef = useRef<Task>(undefined);
   taskRef.current = task;
@@ -98,8 +100,12 @@ export function TaskDetailPanel({ taskId }: { taskId: string }) {
     s.descriptionDirty = false;
     const value = latestText.current.description;
     const current = taskRef.current;
+    const base = s.descriptionBase;
+    s.descriptionBase = undefined;
     if (!current) return;
-    if (value !== (current.description ?? "")) commitPatch("description", { description: value });
+    if (value !== (current.description ?? "")) {
+      commitPatch("description", { description: value, descriptionBase: base });
+    }
   };
 
   const commitTitleRef = useRef(commitTitle);
@@ -164,6 +170,14 @@ export function TaskDetailPanel({ taskId }: { taskId: string }) {
   const onDescriptionChange = (value: string) => {
     setDescription(value);
     const s = textState.current;
+    if (!s.descriptionDirty) {
+      // First keystroke of a draft: remember what it was typed against, so
+      // the commit can rebase over remote edits that land while typing.
+      const current = taskRef.current;
+      s.descriptionBase = current
+        ? { text: current.description ?? "", crdt: current.descriptionCrdt ?? [] }
+        : undefined;
+    }
     s.descriptionDirty = true;
     window.clearTimeout(s.descriptionTimer);
     s.descriptionTimer = window.setTimeout(() => commitDescriptionRef.current(), TEXT_COMMIT_MS);
@@ -222,19 +236,13 @@ export function TaskDetailPanel({ taskId }: { taskId: string }) {
   }, [task]);
 
   // -------------------------------------------------- attachments
-  const [uploading, setUploading] = useState<PendingUpload[]>([]);
   // The section a file is added to (picker or drop) decides where it lives:
   // the Media zone makes it media, the Attachments zone makes it a file.
+  const { uploading, addFiles: addUploads } = useUploads();
   const addFiles = (files: File[], kind: AttachmentKind) => {
     const current = taskRef.current;
     if (!current) return;
-    const pending = files.map((file) => ({ file, kind }));
-    setUploading((u) => [...u, ...pending]);
-    for (const p of pending) {
-      void addAttachment(current.id, p.file, kind)
-        .catch((err) => reportError(err, `"${p.file.name}" could not be saved.`))
-        .finally(() => setUploading((u) => u.filter((q) => q !== p)));
-    }
+    addUploads(current.id, files, kind);
   };
   // Only images and videos can be shown in the gallery; anything else
   // dropped on Media is filed as an attachment instead of a broken tile.
@@ -411,9 +419,19 @@ export function TaskDetailPanel({ taskId }: { taskId: string }) {
               <button
                 type="button"
                 onClick={() => {
-                  void archiveTask(task.id).catch((err) =>
-                    reportError(err, "The task could not be archived."),
-                  );
+                  const id = task.id;
+                  void archiveTask(id)
+                    .then(() =>
+                      useUiStore.getState().showNotice({
+                        message: "Task archived",
+                        actionLabel: "Undo",
+                        onAction: () =>
+                          void restoreTask(id).catch((err) =>
+                            reportError(err, "The task could not be restored."),
+                          ),
+                      }),
+                    )
+                    .catch((err) => reportError(err, "The task could not be archived."));
                   closeTask();
                 }}
                 className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm text-zinc-400 hover:bg-white/5"

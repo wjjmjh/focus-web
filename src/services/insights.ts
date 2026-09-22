@@ -1,4 +1,4 @@
-import { endOfWeek, startOfWeek } from "date-fns";
+import { addWeeks, startOfWeek } from "date-fns";
 import type { FocusSession, Priority, Project, Task } from "../shared/types";
 import { formatDuration } from "../shared/utils/time";
 
@@ -47,8 +47,24 @@ export function computeWeeklyInsights(
   },
   now: Date = new Date(),
 ): WeeklyInsights {
+  // Half-open [weekStart, nextWeekStart): endOfWeek's 23:59:59.999 would
+  // silently drop the last millisecond of Sunday (C11).
   const weekStart = startOfWeek(now, { weekStartsOn: 1 });
-  const weekEnd = endOfWeek(now, { weekStartsOn: 1 });
+  const weekEnd = startOfWeek(addWeeks(now, 1), { weekStartsOn: 1 });
+  return computeRangeInsights(input, weekStart, weekEnd, now);
+}
+
+/** Insights over an arbitrary half-open [rangeStart, rangeEnd) (Stage D). */
+export function computeRangeInsights(
+  input: {
+    sessions: FocusSession[];
+    tasks: Task[];
+    projects: Project[];
+  },
+  weekStart: Date,
+  weekEnd: Date,
+  now: Date = new Date(),
+): WeeklyInsights {
   const taskById = new Map(input.tasks.map((t) => [t.id, t]));
   const projectById = new Map(input.projects.map((p) => [p.id, p]));
 
@@ -61,6 +77,11 @@ export function computeWeeklyInsights(
     if (ms <= 0) continue;
     totalFocusMs += ms;
     byProject.set(session.projectId, (byProject.get(session.projectId) ?? 0) + ms);
+    // Deliberate semantics (C11): focus time is attributed to the task's
+    // CURRENT priority — the report answers "where does my attention go
+    // relative to what matters now", so re-prioritising re-frames history.
+    // Totals are accumulated task time: parallel focus sessions all count,
+    // so the sum can exceed wall-clock time.
     const task = taskById.get(session.taskId);
     if (task) byPriority[task.priority] += ms;
   }
@@ -69,7 +90,7 @@ export function computeWeeklyInsights(
     (t) =>
       t.completedAt !== undefined &&
       Date.parse(t.completedAt) >= weekStart.getTime() &&
-      Date.parse(t.completedAt) <= weekEnd.getTime(),
+      Date.parse(t.completedAt) < weekEnd.getTime(),
   ).length;
 
   const remainingByPriority: Record<Priority, number> = { ...EMPTY_PRIORITY_RECORD };
@@ -143,4 +164,37 @@ export function buildObservations(input: {
   }
 
   return observations;
+}
+
+/** CSV of focus time per project per day over [rangeStart, rangeEnd). */
+export function buildInsightsCsv(
+  input: { sessions: FocusSession[]; projects: Project[] },
+  rangeStart: Date,
+  rangeEnd: Date,
+  now: Date = new Date(),
+): string {
+  const projectById = new Map(input.projects.map((p) => [p.id, p]));
+  const byDayProject = new Map<string, number>();
+  for (const session of input.sessions) {
+    // Walk the session day by day so multi-day sessions split correctly.
+    for (
+      let day = new Date(rangeStart);
+      day < rangeEnd;
+      day = new Date(day.getTime() + 86_400_000)
+    ) {
+      const next = new Date(Math.min(day.getTime() + 86_400_000, rangeEnd.getTime()));
+      const ms = sessionMsInRange(session, day, next, now);
+      if (ms <= 0) continue;
+      const key = `${day.toISOString().slice(0, 10)}|${session.projectId}`;
+      byDayProject.set(key, (byDayProject.get(key) ?? 0) + ms);
+    }
+  }
+  const esc = (v: string) => (/[",\n]/.test(v) ? `"${v.replaceAll('"', '""')}"` : v);
+  const lines = ["date,project,minutes"];
+  for (const [key, ms] of [...byDayProject.entries()].sort()) {
+    const [date, projectId] = key.split("|");
+    const name = projectById.get(projectId)?.name ?? "(deleted project)";
+    lines.push(`${date},${esc(name)},${(ms / 60000).toFixed(1)}`);
+  }
+  return lines.join("\n") + "\n";
 }

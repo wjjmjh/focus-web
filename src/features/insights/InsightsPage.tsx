@@ -1,30 +1,82 @@
 import { useLiveQuery } from "dexie-react-hooks";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { db } from "../../db/database";
-import { computeWeeklyInsights } from "../../services/insights";
+import { buildInsightsCsv, computeRangeInsights } from "../../services/insights";
 import { PRIORITY_META } from "../../shared/components/PriorityBadge";
 import type { Priority } from "../../shared/types";
 import { useNow } from "../../shared/hooks/useNow";
+import { serverNow } from "../../services/clock";
+import { addWeeks, startOfDay, startOfWeek, subDays } from "date-fns";
 import { formatDuration } from "../../shared/utils/time";
+import { downloadBlob } from "../../shared/utils/download";
 
 const PRIORITY_ORDER: Priority[] = ["critical", "high", "medium", "low"];
+
+type RangeKey = "week" | "lastWeek" | "days30";
+const RANGE_LABEL: Record<RangeKey, string> = {
+  week: "This week",
+  lastWeek: "Last week",
+  days30: "Last 30 days",
+};
+
+function rangeFor(key: RangeKey, nowMs: number): { start: Date; end: Date } {
+  const now = new Date(nowMs);
+  if (key === "week") {
+    return {
+      start: startOfWeek(now, { weekStartsOn: 1 }),
+      end: startOfWeek(addWeeks(now, 1), { weekStartsOn: 1 }),
+    };
+  }
+  if (key === "lastWeek") {
+    return {
+      start: startOfWeek(addWeeks(now, -1), { weekStartsOn: 1 }),
+      end: startOfWeek(now, { weekStartsOn: 1 }),
+    };
+  }
+  return { start: startOfDay(subDays(now, 29)), end: startOfDay(addWeeks(now, 1)) };
+}
 
 export function InsightsPage() {
   // Second-granular so running focus time visibly ticks in the totals.
   const now = useNow(1000);
+  const [rangeKey, setRangeKey] = useState<RangeKey>("week");
+  // The comparison window is the equal-length period directly before the
+  // selected one, so the load covers both (P02: still range-limited).
+  const { start, end } = useMemo(() => rangeFor(rangeKey, serverNow()), [rangeKey]);
+  const prevStart = useMemo(
+    () => new Date(start.getTime() - (end.getTime() - start.getTime())),
+    [start, end],
+  );
+  const loadFromISO = prevStart.toISOString();
   const data = useLiveQuery(async () => {
-    const [sessions, tasks, projects] = await Promise.all([
-      db.focusSessions.toArray(),
+    const [startedIn, endedIn, open, tasks, projects] = await Promise.all([
+      db.focusSessions.where("startedAt").aboveOrEqual(loadFromISO).toArray(),
+      db.focusSessions.where("endedAt").aboveOrEqual(loadFromISO).toArray(),
+      db.focusSessions.filter((s) => s.endedAt === undefined).toArray(),
       db.tasks.toArray(),
       db.projects.toArray(),
     ]);
-    return { sessions, tasks, projects };
-  }, []);
+    const byId = new Map([...startedIn, ...endedIn, ...open].map((s) => [s.id, s]));
+    return { sessions: [...byId.values()], tasks, projects };
+  }, [loadFromISO]);
 
   const insights = useMemo(
-    () => (data ? computeWeeklyInsights(data, now) : undefined),
-    [data, now],
+    () => (data ? computeRangeInsights(data, start, end, now) : undefined),
+    [data, start, end, now],
   );
+  const previous = useMemo(
+    () => (data ? computeRangeInsights(data, prevStart, start, now) : undefined),
+    [data, prevStart, start, now],
+  );
+
+  const exportCsv = () => {
+    if (!data) return;
+    const csv = buildInsightsCsv(data, start, end, now);
+    downloadBlob(
+      new Blob([csv], { type: "text/csv" }),
+      `focus-insights-${start.toISOString().slice(0, 10)}.csv`,
+    );
+  };
 
   if (!insights) return null;
 
@@ -34,7 +86,42 @@ export function InsightsPage() {
   return (
     <div className="mx-auto max-w-3xl px-6 py-10">
       <h1 className="text-2xl font-semibold text-zinc-100">Insights</h1>
-      <p className="mt-1 text-sm text-zinc-500">This week</p>
+      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+        {(Object.keys(RANGE_LABEL) as RangeKey[]).map((key) => (
+          <button
+            key={key}
+            type="button"
+            onClick={() => setRangeKey(key)}
+            className={`rounded-full px-3 py-1 text-xs ${
+              rangeKey === key
+                ? "bg-white text-zinc-900"
+                : "bg-white/5 text-zinc-400 hover:text-zinc-200"
+            }`}
+          >
+            {RANGE_LABEL[key]}
+          </button>
+        ))}
+        <button
+          type="button"
+          onClick={exportCsv}
+          className="ml-auto rounded-full px-3 py-1 text-xs text-emerald-400 hover:underline"
+        >
+          Export CSV
+        </button>
+      </div>
+      {previous && (
+        <p className="mt-2 text-sm text-zinc-500">
+          {insights.totalFocusMs === 0 && previous.totalFocusMs === 0
+            ? "No focus time in this or the previous period."
+            : previous.totalFocusMs === 0
+              ? "No focus time in the previous period to compare against."
+              : `${insights.totalFocusMs >= previous.totalFocusMs ? "+" : "−"}${Math.abs(
+                  Math.round(
+                    ((insights.totalFocusMs - previous.totalFocusMs) / previous.totalFocusMs) * 100,
+                  ),
+                )}% focus time vs the previous ${RANGE_LABEL[rangeKey].toLowerCase().replace("this ", "").replace("last ", "")}`}
+        </p>
+      )}
 
       <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-3">
         <StatCard label="Total focus" value={formatDuration(totalFocusMs)} />

@@ -193,3 +193,45 @@ describe("computeWeeklyInsights", () => {
     expect(insights.observations).toHaveLength(0);
   });
 });
+
+describe("week boundary semantics (C11)", () => {
+  const base = { tasks: [], projects: [] };
+  const now = new Date("2026-09-16T12:00:00.000Z");
+  // Derive the exact local-week boundaries from the function itself so the
+  // assertions hold in any timezone.
+  const probe = computeWeeklyInsights({ ...base, sessions: [] }, now);
+  const weekStart = probe.weekStart.getTime();
+  const weekEnd = probe.weekEnd.getTime(); // exclusive next-week start
+
+  const session = (startMs: number, endMs: number): FocusSession => ({
+    id: "s1",
+    taskId: "t1",
+    projectId: "p1",
+    startedAt: new Date(startMs).toISOString(),
+    endedAt: new Date(endMs).toISOString(),
+  });
+
+  it("counts the last millisecond of the week", () => {
+    const insights = computeWeeklyInsights(
+      { ...base, sessions: [session(weekEnd - 1000, weekEnd - 1)] },
+      now,
+    );
+    expect(insights.totalFocusMs).toBe(999);
+  });
+
+  it("excludes time belonging to the next week", () => {
+    const insights = computeWeeklyInsights(
+      { ...base, sessions: [session(weekEnd, weekEnd + HOUR)] },
+      now,
+    );
+    expect(insights.totalFocusMs).toBe(0);
+  });
+
+  it("clips a session crossing the week start", () => {
+    const insights = computeWeeklyInsights(
+      { ...base, sessions: [session(weekStart - HOUR, weekStart + HOUR)] },
+      now,
+    );
+    expect(insights.totalFocusMs).toBe(HOUR);
+  });
+});

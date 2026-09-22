@@ -11,8 +11,8 @@ import { ConfirmDialog, Dialog } from "../../shared/components/Dialog";
 import type { Project } from "../../shared/types";
 import { reportError } from "../../store/uiStore";
 import { TagListEditor } from "../tasks/TagPicker";
+import { PROJECT_COLORS } from "./projectColors";
 
-export const PROJECT_COLORS = ["#34d399", "#22d3ee", "#818cf8", "#fbbf24", "#f87171", "#e879f9", "#a1a1aa"];
 
 export function ProjectMenu({ project }: { project: Project }) {
   const [open, setOpen] = useState(false);

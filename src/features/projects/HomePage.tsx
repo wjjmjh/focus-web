@@ -17,6 +17,7 @@ import {
 import { TagChip } from "../../shared/components/TagChip";
 import type { Project, Tag } from "../../shared/types";
 import { formatDuration } from "../../shared/utils/time";
+import { useNow } from "../../shared/hooks/useNow";
 import { reportError } from "../../store/uiStore";
 import { ProjectDialog, ProjectMenu } from "./ProjectMenu";
 
@@ -53,6 +54,8 @@ export function HomePage() {
   const [deleting, setDeleting] = useState<Project>();
   const filtersActive = tagFilter.length > 0 || focusingOnly;
 
+  // Running focus totals move with time, not only with data changes (C10).
+  const statsNow = useNow(60_000);
   const statsByProject = useMemo(() => {
     const map = new Map<string, ProjectStats>();
     const stats = (id: string) => {
@@ -80,7 +83,9 @@ export function HomePage() {
       stats(projectId).focusMs = sumSessions(list ?? []);
     }
     return map;
-  }, [tasks, sessions]);
+    // statsNow retriggers the running-session sums each minute.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tasks, sessions, statsNow]);
 
   const q = search.trim().toLowerCase();
   const matches = (p: Project) => {
@@ -190,8 +195,33 @@ export function HomePage() {
       )}
 
       {totalProjects === 0 && (
-        <div className="mt-10 rounded-xl border border-dashed border-edge p-10 text-center text-sm text-zinc-500">
-          No projects yet. Create one to get started.
+        <div className="mt-10 rounded-xl border border-dashed border-edge p-8 text-sm text-zinc-400">
+          <h2 className="text-base font-semibold text-zinc-100">Welcome to Focus</h2>
+          <ol className="mt-3 list-decimal space-y-1.5 pl-5">
+            <li>Create a project for something you're working on.</li>
+            <li>
+              Capture tasks into <span className="text-zinc-200">Backlog</span>, promote the next
+              ones to <span className="text-zinc-200">Ready</span>.
+            </li>
+            <li>
+              Drag a task into <span className="text-zinc-200">Focus</span> — its timer starts
+              automatically. Pause or finish it from the card.
+            </li>
+            <li>
+              Done tasks archive from the <span className="text-zinc-200">Done</span> column;
+              your focused time shows up in Insights.
+            </li>
+          </ol>
+          <p className="mt-3 text-xs text-zinc-500">
+            Your work syncs to your own server; export a backup any time from Settings.
+          </p>
+          <button
+            type="button"
+            onClick={() => setCreating(true)}
+            className="mt-4 rounded-lg bg-white px-4 py-1.5 text-sm font-medium text-zinc-900 hover:bg-zinc-300"
+          >
+            Create your first project
+          </button>
         </div>
       )}
       {totalProjects > 0 && active.length === 0 && archived.length === 0 && (

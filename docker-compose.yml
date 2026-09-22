@@ -16,7 +16,8 @@ services:
   # S3-compatible object storage for file bytes (SeaweedFS, Apache-2.0).
   # Not exposed on the host: only the api service talks to it.
   seaweedfs:
-    image: chrislusf/seaweedfs:latest
+    # Pinned by digest so upgrades are deliberate, not implicit.
+    image: chrislusf/seaweedfs@sha256:43b768cd62b00d132439cda881b93fd1adebf1b315e996e794087743821d771d
     command: server -dir=/data -s3 -s3.port=8333 -master.volumeSizeLimitMB=1024
     volumes:
       - focus-files:/data
@@ -28,13 +29,22 @@ services:
 
   api:
     build: ./server
+    # Readiness (O07): the web container waits for a healthy API. Restart
+    # policies are deliberately omitted at the operator's request.
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:3001/api/health || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
     environment:
       DATABASE_URL: postgres://focus:focus@db:5432/focus
       S3_ENDPOINT: http://seaweedfs:8333
       S3_BUCKET: focus-files
     ports:
-      # Also reachable from the Vite dev server's /api proxy.
-      - "3001:3001"
+      # Loopback only: the API is reached through the web container's nginx
+      # (or the Vite dev proxy / desktop shell on this machine), never
+      # directly from other hosts.
+      - "127.0.0.1:3001:3001"
     depends_on:
       db:
         condition: service_healthy
@@ -46,7 +56,8 @@ services:
     ports:
       - "8080:80"
     depends_on:
-      - api
+      api:
+        condition: service_healthy
 
 volumes:
   focus-db:

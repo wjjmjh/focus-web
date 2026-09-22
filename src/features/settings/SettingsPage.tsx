@@ -5,7 +5,7 @@ import { formatBytes, storageSpace } from "../../services/attachmentService";
 import {
   exportFileName,
   exportWorkspace,
-  importWorkspace,
+  restoreWorkspace,
   validateWorkspaceArchive,
   type ImportPreview,
 } from "../../services/backupService";
@@ -64,7 +64,7 @@ export function SettingsPage() {
     if (!preview) return;
     setBusy(true);
     try {
-      await importWorkspace(preview);
+      await restoreWorkspace(preview);
     } catch (err) {
       reportError(err, "The workspace could not be imported. Your existing data may be incomplete — restore from a backup if anything looks wrong.");
     } finally {
@@ -78,9 +78,12 @@ export function SettingsPage() {
     <div className="mx-auto max-w-2xl px-6 py-10">
       <h1 className="text-2xl font-semibold text-zinc-100">Settings</h1>
 
-      <Section title="Privacy">
+      <Section title="Privacy & storage">
         <p className="text-sm text-zinc-400">
-          Your data stays on this device. There are no accounts, cloud sync or telemetry.
+          Your data is stored on your Focus server (your own account, synced across your
+          devices) and cached on this device for speed. Attachments live on the server;
+          the browser storage shown below is only the local cache. No telemetry is sent
+          anywhere else.
         </p>
       </Section>
 

@@ -27,7 +27,7 @@ export function requestMove(
   taskId: string,
   toStatus: TaskStatus,
   targetIndex?: number,
-): Promise<void> {
+): Promise<boolean> {
   return enqueue(async () => {
     try {
       const { task, completed } = await moveTask(taskId, toStatus, targetIndex);
@@ -37,8 +37,11 @@ export function requestMove(
           useUiStore.getState().celebrate(task.priority);
         }
       }
+      return true;
     } catch (err) {
       reportError(err, "The task could not be moved. Your existing data has not been changed.");
+      // The caller rolls its optimistic layout back on false (C10).
+      return false;
     }
   });
 }

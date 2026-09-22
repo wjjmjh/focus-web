@@ -6,6 +6,7 @@ import { db } from "../../db/database";
 import { attachmentUrl, formatBytes, isMediaAttachment } from "../../services/attachmentService";
 import type { Attachment } from "../../shared/types";
 import { downloadAttachment } from "../../shared/utils/download";
+import { MediaLightbox } from "../../shared/components/MediaLightbox";
 import { formatTimestamp } from "../../shared/utils/time";
 import { reportError, useUiStore } from "../../store/uiStore";
 import { MediaPreview } from "../tasks/MediaSection";
@@ -26,7 +27,7 @@ export function ProjectFilesPage() {
   const openTask = useUiStore((s) => s.openTask);
   const [viewing, setViewing] = useState<Viewing>();
 
-  const project = useLiveQuery(() => db.projects.get(projectId), [projectId]);
+  const project = useLiveQuery(async () => (await db.projects.get(projectId)) ?? null, [projectId]);
   const attachments = useLiveQuery(
     () => db.attachments.where("projectId").equals(projectId).reverse().sortBy("createdAt"),
     [projectId],
@@ -38,8 +39,15 @@ export function ProjectFilesPage() {
 
   const taskTitleById = useMemo(() => new Map((tasks ?? []).map((t) => [t.id, t.title])), [tasks]);
 
-  const media = (attachments ?? []).filter(isMediaAttachment);
-  const files = (attachments ?? []).filter((a) => !isMediaAttachment(a));
+  // Paginated (P03): a project with hundreds of files renders instantly
+  // and grows on demand.
+  const PAGE = 48;
+  const [limit, setLimit] = useState(PAGE);
+  const allMedia = (attachments ?? []).filter(isMediaAttachment);
+  const allFiles = (attachments ?? []).filter((a) => !isMediaAttachment(a));
+  const media = allMedia.slice(0, limit);
+  const files = allFiles.slice(0, limit);
+  const hiddenCount = allMedia.length - media.length + (allFiles.length - files.length);
   const totalBytes = (attachments ?? []).reduce((sum, a) => sum + a.size, 0);
 
   useEffect(() => {
@@ -61,7 +69,11 @@ export function ProjectFilesPage() {
       reportError(err, "The file could not be downloaded."),
     );
 
-  if (!project) {
+  // undefined = the query is still resolving; null = genuinely missing (U02).
+  if (project === undefined) {
+    return <div className="p-8 text-sm text-zinc-500">Loading…</div>;
+  }
+  if (project === null) {
     return <div className="p-8 text-sm text-zinc-500">This project does not exist.</div>;
   }
 
@@ -97,7 +109,7 @@ export function ProjectFilesPage() {
 
         {media.length > 0 && (
           <section>
-            <SectionHeading label="Media" count={media.length} />
+            <SectionHeading label="Media" count={allMedia.length} />
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
               {media.map((a) => (
                 <MediaCard
@@ -114,7 +126,7 @@ export function ProjectFilesPage() {
 
         {files.length > 0 && (
           <section>
-            <SectionHeading label="Files" count={files.length} />
+            <SectionHeading label="Files" count={allFiles.length} />
             <ul className="divide-y divide-edge-soft rounded-xl border border-edge">
               {files.map((a) => (
                 <li key={a.id} className="group flex items-center gap-3 px-3 py-2.5 text-sm">
@@ -144,7 +156,7 @@ export function ProjectFilesPage() {
                     type="button"
                     aria-label={`Download ${a.name}`}
                     onClick={() => download(a)}
-                    className="invisible shrink-0 text-zinc-400 hover:text-emerald-300 group-hover:visible"
+                    className="invisible shrink-0 text-zinc-400 hover:text-emerald-300 group-hover:visible group-focus-within:visible pointer-coarse:visible"
                   >
                     <Download className="h-4 w-4" />
                   </button>
@@ -155,40 +167,25 @@ export function ProjectFilesPage() {
         )}
       </div>
 
-      {viewing && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-6"
-          onClick={() => setViewing(undefined)}
-          role="dialog"
-          aria-label={viewing.name}
-        >
-          <a
-            href={viewing.url}
-            download={viewing.name}
-            onClick={(e) => e.stopPropagation()}
-            aria-label={`Download ${viewing.name}`}
-            className="absolute right-4 top-4 flex items-center gap-1.5 rounded-lg bg-white/10 px-3 py-1.5 text-sm text-zinc-100 hover:bg-white/20"
+      {hiddenCount > 0 && (
+        <div className="mx-auto w-full max-w-5xl px-5 pb-6">
+          <button
+            type="button"
+            onClick={() => setLimit((n) => n + PAGE)}
+            className="text-sm font-medium text-emerald-400 hover:underline"
           >
-            <Download className="h-4 w-4" aria-hidden />
-            Download
-          </a>
-          {viewing.video ? (
-            <video
-              src={viewing.url}
-              controls
-              autoPlay
-              className="max-h-full max-w-full rounded-lg"
-              onClick={(e) => e.stopPropagation()}
-            />
-          ) : (
-            <img
-              src={viewing.url}
-              alt={viewing.name}
-              className="max-h-full max-w-full rounded-lg object-contain"
-              onClick={(e) => e.stopPropagation()}
-            />
-          )}
+            Show more ({hiddenCount} remaining)
+          </button>
         </div>
+      )}
+
+      {viewing && (
+        <MediaLightbox
+          url={viewing.url}
+          video={viewing.video}
+          name={viewing.name}
+          onClose={() => setViewing(undefined)}
+        />
       )}
     </div>
   );
@@ -240,7 +237,7 @@ function MediaCard({
             download={attachment.name}
             aria-label={`Download ${attachment.name}`}
             title={`Download ${attachment.name}`}
-            className="invisible absolute right-1 top-1 rounded-md bg-black/60 p-1 text-zinc-200 hover:text-emerald-300 group-hover:visible"
+            className="invisible absolute right-1 top-1 rounded-md bg-black/60 p-1 text-zinc-200 hover:text-emerald-300 group-hover:visible group-focus-within:visible pointer-coarse:visible"
           >
             <Download className="h-3.5 w-3.5" />
           </a>

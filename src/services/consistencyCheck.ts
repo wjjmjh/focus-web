@@ -113,7 +113,7 @@ export async function runConsistencyCheck(): Promise<string[]> {
     for (const task of focusedTasks) {
       if (!openByTask.has(task.id) && !task.focusPaused) {
         await openSession(task);
-        repairs.push(`Reopened a focus session for "${task.title}".`);
+        repairs.push("Reopened a focus session for a focused task.");
       }
     }
 
@@ -125,7 +125,7 @@ export async function runConsistencyCheck(): Promise<string[]> {
       .toArray();
     for (const t of doneWithout) {
       await db.tasks.update(t.id, { completedAt: t.updatedAt });
-      repairs.push(`Done task "${t.title}" had no completion date; used its last update time.`);
+      repairs.push("A done task had no completion date; used its last update time.");
     }
   });
 

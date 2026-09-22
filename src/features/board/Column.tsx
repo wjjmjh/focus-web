@@ -3,18 +3,29 @@ import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable"
 import { Plus } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { TaskStatus } from "../../shared/types";
-import { archiveTasks } from "../../services/taskService";
+import { archiveTasks, restoreTask } from "../../services/taskService";
+import { COLUMN_TITLES } from "./columns";
+import { reportError as reportErr, useUiStore } from "../../store/uiStore";
+
+async function archiveTasksWithUndo(ids: string[]): Promise<void> {
+  await archiveTasks(ids);
+  useUiStore.getState().showNotice({
+    message: ids.length === 1 ? "Task archived" : `${ids.length} tasks archived`,
+    actionLabel: "Undo",
+    onAction: () => {
+      for (const id of ids) {
+        void restoreTask(id).catch((err) =>
+          reportErr(err, "A task could not be restored."),
+        );
+      }
+    },
+  });
+}
 import { ConfirmDialog } from "../../shared/components/Dialog";
 import { reportError } from "../../store/uiStore";
 import { NewTaskDialog } from "./NewTaskDialog";
 import { TaskCard, type TaskCardData } from "./TaskCard";
 
-export const COLUMN_TITLES: Record<TaskStatus, string> = {
-  backlog: "Backlog",
-  ready: "Ready",
-  focus: "Focus",
-  done: "Done",
-};
 
 interface ColumnProps {
   status: TaskStatus;
@@ -30,8 +41,9 @@ export function Column({ status, projectId, cards, autoAdd, onAutoAddHandled }: 
   return (
     <section
       ref={setNodeRef}
+      id={`board-col-${status}`}
       aria-label={`${COLUMN_TITLES[status]} column`}
-      className={`flex min-h-0 w-64 min-w-56 flex-1 flex-col rounded-xl border p-2 ${
+      className={`flex min-h-0 w-64 min-w-56 flex-1 snap-start flex-col rounded-xl border p-2 ${
         status === "focus"
           ? "border-emerald-500/25 bg-emerald-500/[0.04]"
           : "border-edge bg-well"
@@ -86,7 +98,7 @@ function ArchiveAllButton({ cards }: { cards: TaskCardData[] }) {
           confirmLabel="Archive"
           onConfirm={() => {
             setConfirming(false);
-            void archiveTasks(cards.map((c) => c.task.id)).catch((err) =>
+            void archiveTasksWithUndo(cards.map((c) => c.task.id)).catch((err) =>
               reportError(err, "The tasks could not be archived."),
             );
           }}

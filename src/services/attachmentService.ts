@@ -2,14 +2,21 @@ import { db } from "../db/database";
 import type { Attachment, AttachmentKind } from "../shared/types";
 import { nowIso } from "../shared/utils/time";
 import { logActivity } from "./activity";
+import { getCurrentUser } from "./sync/index";
 import { makeThumbnail } from "./thumbnails";
 
 export interface StoredFile {
   storageKey: string;
 }
 
+export interface UploadOptions {
+  /** Upload progress as a 0..1 fraction (D08). */
+  onProgress?: (fraction: number) => void;
+  signal?: AbortSignal;
+}
+
 export interface AttachmentStorage {
-  save(storageKey: string, file: Blob): Promise<StoredFile>;
+  save(storageKey: string, file: Blob, opts?: UploadOptions): Promise<StoredFile>;
   get(storageKey: string): Promise<Blob>;
   delete(storageKey: string): Promise<void>;
 }
@@ -18,34 +25,58 @@ export interface AttachmentStorage {
  * Direct URL of a stored object. Media elements and download links point
  * here so the browser streams (with Range requests for seeking) and caches
  * the bytes itself — nothing is pulled into JS memory as a Blob.
+ *
+ * The account fragment makes the browser's HTTP cache account-scoped
+ * (R08): responses are cached for a year, and without it a signed-in
+ * successor on the same profile could be served the previous account's
+ * bytes for an identical key (e.g. the same backup imported into two
+ * accounts). The server validates the fragment against the session.
  */
 export function attachmentUrl(storageKey: string): string {
-  return `/api/files/${encodeURIComponent(storageKey)}`;
+  const acct = getCurrentUser()?.id ?? "anon";
+  return `/api/files/${encodeURIComponent(storageKey)}?acct=${encodeURIComponent(acct)}`;
 }
 
 /** Server-backed storage: file bytes live in object storage behind the API. */
 class ApiStorage implements AttachmentStorage {
-  async save(storageKey: string, file: Blob): Promise<StoredFile> {
-    const res = await fetch(`/api/files/${encodeURIComponent(storageKey)}`, {
-      method: "PUT",
-      headers: { "Content-Type": file.type || "application/octet-stream" },
-      body: file,
+  // XHR instead of fetch: it is the only way to observe UPLOAD progress,
+  // which large files need for an honest UI (D08).
+  save(storageKey: string, file: Blob, opts?: UploadOptions): Promise<StoredFile> {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("PUT", `/api/files/${encodeURIComponent(storageKey)}`);
+      xhr.setRequestHeader("Content-Type", file.type || "application/octet-stream");
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable) opts?.onProgress?.(e.loaded / e.total);
+      };
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) {
+          opts?.onProgress?.(1);
+          resolve({ storageKey });
+          return;
+        }
+        let detail: string | undefined;
+        try {
+          detail = (JSON.parse(xhr.responseText) as { error?: string }).error;
+        } catch {
+          detail = undefined;
+        }
+        reject(
+          new Error(
+            detail
+              ? `The storage server rejected the file: ${detail}.`
+              : "The file could not be saved to the storage server.",
+          ),
+        );
+      };
+      xhr.onerror = () => reject(new Error("The file could not be saved to the storage server."));
+      xhr.onabort = () => reject(new DOMException("Upload cancelled.", "AbortError"));
+      opts?.signal?.addEventListener("abort", () => xhr.abort());
+      xhr.send(file);
     });
-    if (!res.ok) {
-      const detail = await res
-        .json()
-        .then((j: { error?: string }) => j.error)
-        .catch(() => undefined);
-      throw new Error(
-        detail
-          ? `The storage server rejected the file: ${detail}.`
-          : "The file could not be saved to the storage server.",
-      );
-    }
-    return { storageKey };
   }
   async get(storageKey: string): Promise<Blob> {
-    const res = await fetch(`/api/files/${encodeURIComponent(storageKey)}`);
+    const res = await fetch(attachmentUrl(storageKey));
     if (!res.ok) {
       throw new Error("The attachment file could not be found on the storage server.");
     }
@@ -63,7 +94,7 @@ class ApiStorage implements AttachmentStorage {
 
 let storageInstance: AttachmentStorage | undefined;
 
-/** The backend API is the only file store — there is no browser fallback. */
+/** The backend API is the only file store. */
 export function attachmentStorage(): AttachmentStorage {
   if (!storageInstance) {
     storageInstance = new ApiStorage();
@@ -104,26 +135,43 @@ export function isMediaAttachment(a: { mimeType: string; kind?: AttachmentKind }
   return a.kind ? a.kind === "media" : isMediaType(a.mimeType);
 }
 
+/**
+ * Thumbnails render one at a time (bounded decode memory) and strictly
+ * after the upload completes — a slow preview never delays the visible
+ * attachment (D07).
+ */
+let thumbnailChain: Promise<void> = Promise.resolve();
+function generateThumbnailLater(attachmentId: string, storageKey: string, file: File): void {
+  thumbnailChain = thumbnailChain
+    .then(async () => {
+      const thumb = await makeThumbnail(file);
+      if (!thumb) return;
+      const thumbKey = `${storageKey}.thumb`;
+      await attachmentStorage().save(thumbKey, thumb);
+      // The record may be gone by now (fast delete): only attach the thumb
+      // to a still-existing attachment.
+      const updated = await db.attachments.update(attachmentId, { thumbKey });
+      if (updated === 0) await attachmentStorage().delete(thumbKey).catch(() => undefined);
+    })
+    .catch(() => undefined);
+}
+
 export async function addAttachment(
   taskId: string,
   file: File,
   kind?: AttachmentKind,
+  opts?: UploadOptions,
 ): Promise<Attachment> {
   const task = await db.tasks.get(taskId);
   if (!task) throw new Error("This task no longer exists.");
   const storageKey = crypto.randomUUID();
   const storage = attachmentStorage();
-  // The thumbnail renders locally while the original uploads, so it costs
-  // no extra wall-clock time; it is optional and never blocks the upload.
-  const [, thumb] = await Promise.all([storage.save(storageKey, file), makeThumbnail(file)]);
-  let thumbKey: string | undefined;
-  if (thumb) {
-    thumbKey = `${storageKey}.thumb`;
-    try {
-      await storage.save(thumbKey, thumb);
-    } catch {
-      thumbKey = undefined;
-    }
+  await storage.save(storageKey, file, opts);
+  // A long upload can outlive its task: re-check before creating metadata
+  // so a deleted task never gains a dangling attachment (D02).
+  if (!(await db.tasks.get(taskId))) {
+    await storage.delete(storageKey).catch(() => undefined);
+    throw new Error("This task no longer exists.");
   }
   const attachment: Attachment = {
     id: crypto.randomUUID(),
@@ -135,16 +183,15 @@ export async function addAttachment(
     storageKey,
     createdAt: nowIso(),
     ...(kind ? { kind } : {}),
-    ...(thumbKey ? { thumbKey } : {}),
   };
   try {
     await db.attachments.add(attachment);
   } catch (err) {
     await storage.delete(storageKey);
-    if (thumbKey) await storage.delete(thumbKey).catch(() => undefined);
     throw err;
   }
   await logActivity(taskId, "attachment_added", { name: file.name });
+  generateThumbnailLater(attachment.id, storageKey, file);
   return attachment;
 }
 
@@ -155,12 +202,10 @@ export async function getAttachmentBlob(attachment: Attachment): Promise<Blob> {
 export async function deleteAttachment(attachmentId: string): Promise<void> {
   const attachment = await db.attachments.get(attachmentId);
   if (!attachment) return;
-  await attachmentStorage().delete(attachment.storageKey);
-  if (attachment.thumbKey) {
-    await attachmentStorage()
-      .delete(attachment.thumbKey)
-      .catch(() => undefined);
-  }
+  // Only the record is deleted here. When the tombstone syncs, the server
+  // queues the object bytes for deferred cleanup with a 24h grace period —
+  // an idempotent, retryable path with no client-side partial-failure
+  // window (D01).
   await db.attachments.delete(attachmentId);
   await logActivity(attachment.taskId, "attachment_removed", { name: attachment.name });
 }

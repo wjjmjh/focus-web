@@ -14,6 +14,11 @@ interface UiState {
   errorMessage?: string;
   showError: (message: string) => void;
   clearError: () => void;
+
+  /** Transient action notice with optional undo (U07). */
+  notice?: { message: string; actionLabel?: string; onAction?: () => void };
+  showNotice: (notice: { message: string; actionLabel?: string; onAction?: () => void }) => void;
+  clearNotice: () => void;
 }
 
 /** Set on drag end so the trailing click event doesn't open the task panel. */
@@ -38,6 +43,10 @@ export const useUiStore = create<UiState>((set) => ({
   errorMessage: undefined,
   showError: (message) => set({ errorMessage: message }),
   clearError: () => set({ errorMessage: undefined }),
+
+  notice: undefined,
+  showNotice: (notice) => set({ notice }),
+  clearNotice: () => set({ notice: undefined }),
 }));
 
 export function reportError(err: unknown, fallback: string): void {

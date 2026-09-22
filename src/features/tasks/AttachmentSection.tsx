@@ -66,7 +66,7 @@ export function AttachmentSection({
               type="button"
               aria-label={`Download ${a.name}`}
               onClick={() => download(a)}
-              className="invisible shrink-0 text-zinc-400 hover:text-emerald-300 group-hover:visible"
+              className="invisible shrink-0 text-zinc-400 hover:text-emerald-300 group-hover:visible group-focus-within:visible pointer-coarse:visible"
             >
               <Download className="h-3.5 w-3.5" />
             </button>
@@ -74,20 +74,28 @@ export function AttachmentSection({
               type="button"
               aria-label={`Remove attachment ${a.name}`}
               onClick={() => onRemove(a.id)}
-              className="invisible shrink-0 text-zinc-400 hover:text-red-400 group-hover:visible"
+              className="invisible shrink-0 text-zinc-400 hover:text-red-400 group-hover:visible group-focus-within:visible pointer-coarse:visible"
             >
               <X className="h-3.5 w-3.5" />
             </button>
           </li>
         ))}
-        {uploadingFiles.map(({ file }, i) => (
-          <li key={`${file.name}-${i}`} className="flex items-center gap-2 text-sm">
+        {uploadingFiles.map((u, i) => (
+          <li key={`${u.file.name}-${i}`} className="flex items-center gap-2 text-sm">
             <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-emerald-400" aria-hidden />
-            <span className="truncate text-zinc-400">{file.name}</span>
-            <span className="shrink-0 rounded bg-emerald-500/10 px-1 text-[10px] font-medium text-emerald-300">
-              uploading
+            <span className="truncate text-zinc-400">{u.file.name}</span>
+            <span className="shrink-0 rounded bg-emerald-500/10 px-1 text-[11px] font-medium tabular-nums text-emerald-300">
+              {Math.round(u.progress * 100)}%
             </span>
-            <span className="ml-auto shrink-0 text-xs text-zinc-500">{formatBytes(file.size)}</span>
+            <span className="ml-auto shrink-0 text-xs text-zinc-500">{formatBytes(u.file.size)}</span>
+            <button
+              type="button"
+              aria-label={`Cancel upload of ${u.file.name}`}
+              onClick={u.cancel}
+              className="shrink-0 text-zinc-400 hover:text-red-400"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
           </li>
         ))}
       </ul>

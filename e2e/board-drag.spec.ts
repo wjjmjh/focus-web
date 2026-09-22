@@ -46,15 +46,21 @@ async function addTask(page: Page, columnName: string, title: string) {
   await expect(column(page, columnName).getByText(title)).toBeVisible();
 }
 
+const pageErrors: string[] = [];
+
 test.afterEach(async ({ page }, testInfo) => {
   if (testInfo.status !== testInfo.expectedStatus) {
     const log = await page.evaluate(() => (window as unknown as { __dndLog?: unknown[] }).__dndLog);
     console.log("DND LOG:", JSON.stringify(log));
   }
+  // An uncaught page exception fails the test even when assertions passed:
+  // silent crashes must not ride green builds.
+  expect(pageErrors, `uncaught page errors: ${pageErrors.join("; ")}`).toEqual([]);
 });
 
 test.beforeEach(async ({ page }) => {
-  page.on("pageerror", (err) => console.log("PAGEERROR:", err.message));
+  pageErrors.length = 0;
+  page.on("pageerror", (err) => pageErrors.push(err.message));
   await page.addInitScript(() => {
     // Never sync test workspaces with a real storage server.
     localStorage.setItem("focus:no-sync", "1");

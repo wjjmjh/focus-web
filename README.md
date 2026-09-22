@@ -1,6 +1,17 @@
 # Focus
 
-A local-first Kanban and focus-tracking app. Tasks move Backlog → Ready → Focus → Done; entering Focus starts a per-task timer automatically.
+A self-hosted Kanban and focus-tracking app with a server-backed sync
+model. Tasks move Backlog → Ready → Focus → Done; entering Focus starts a
+per-task timer automatically.
+
+**Operating model, precisely:** your server (Postgres + object storage
+behind a Go API) is the system of record. Each device keeps a fast
+IndexedDB replica and an on-device outbox, so *edits* survive a network
+drop and flush on reconnect — but *startup* requires the backend
+(authentication and the first pull come from it). Offline-first startup is
+a deliberate non-goal for now. What "saved" means: committed locally the
+moment you act (the sync chip counts anything not yet acknowledged), and
+durable once the chip shows Synced.
 
 ## Architecture
 
@@ -33,9 +44,16 @@ docker compose up -d --build
 ## Development
 
 ```bash
-docker compose up -d db api   # Postgres + storage API (optional but recommended)
-npm run dev                   # Vite dev server on :5199, proxies /api → :3001
+npm ci                                  # once
+docker compose up -d db seaweedfs api   # the API needs Postgres AND SeaweedFS
+npm run dev -- --port 5199              # Vite dev server, proxies /api → :3001
 ```
+
+Checks: `npm run lint`, `npx tsc -b`, `npx vitest run`, `npx playwright
+test` (local drag suite), `./scripts/acceptance.sh` and
+`./scripts/sync-e2e.sh` (full-stack suites in throwaway containers),
+`cd server && go test ./...`. Operations, backups and recovery:
+[docs/OPERATIONS.md](docs/OPERATIONS.md).
 
 ## Linux desktop app
 

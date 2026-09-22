@@ -1,0 +1,49 @@
+{
+  "comment": "Shared merge fixtures (A6): executed by both the Go server (main_test.go) and the TS client (mergeParity.test.ts). Divergence between the two merge implementations is a bug.",
+  "textCrdt": [
+    {
+      "name": "disjoint inserts union in position order",
+      "a": [{"p": "b1", "c": "H"}, {"p": "b2", "c": "i"}],
+      "b": [{"p": "b1", "c": "H"}, {"p": "b3", "c": "!"}],
+      "expectedText": "Hi!"
+    },
+    {
+      "name": "tombstone wins over live element",
+      "a": [{"p": "a1", "c": "x", "d": 1}, {"p": "a2", "c": "y"}],
+      "b": [{"p": "a1", "c": "x"}, {"p": "a2", "c": "y"}],
+      "expectedText": "y"
+    },
+    {
+      "name": "emoji survive merging (code points, not UTF-16 units)",
+      "a": [{"p": "m1", "c": "😀"}, {"p": "m2", "c": "a"}],
+      "b": [{"p": "m1", "c": "😀"}, {"p": "m3", "c": "b"}],
+      "expectedText": "😀ab"
+    }
+  ],
+  "tagSets": [
+    {
+      "name": "concurrent adds from two replicas both survive",
+      "server": {"t1": {"a": 100}},
+      "client": {"t2": {"a": 101}},
+      "expectedMembers": ["t1", "t2"]
+    },
+    {
+      "name": "newest remove beats an older add",
+      "server": {"t1": {"a": 100, "r": 200}},
+      "client": {"t1": {"a": 150}},
+      "expectedMembers": []
+    },
+    {
+      "name": "add wins the exact-tie with a remove",
+      "server": {"t1": {"a": 300}},
+      "client": {"t1": {"a": 100, "r": 300}},
+      "expectedMembers": ["t1"]
+    },
+    {
+      "name": "re-add after remove restores membership",
+      "server": {"t1": {"a": 100, "r": 200}},
+      "client": {"t1": {"a": 250, "r": 200}},
+      "expectedMembers": ["t1"]
+    }
+  ]
+}

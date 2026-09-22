@@ -44,6 +44,11 @@ export interface DueState {
  * timed dues become overdue the second they pass.
  */
 export function dueState(dueDate: string, now: Date = new Date(serverNow())): DueState {
+  // A malformed date from an old or foreign record must not crash the card
+  // that renders it (R11).
+  if (Number.isNaN(Date.parse(dueDate))) {
+    return { label: "Invalid due date", overdue: false };
+  }
   const due = parseISO(dueDate);
   const timed = dueDate.includes("T");
   const days = differenceInCalendarDays(due, now);

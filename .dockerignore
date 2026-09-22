@@ -1,9 +1,13 @@
 node_modules
 dist
 server
-e2e
+# ...except the shared merge fixtures the client test suite imports (A6)
+!server/testdata/merge_fixtures.json
 test-results
 playwright-report
 .git
 Dockerfile
 docker-compose.yml
+desktop
+docs
+foo

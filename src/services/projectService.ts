@@ -32,7 +32,10 @@ export async function updateProject(
   const project = await db.projects.get(id);
   if (!project) return;
   const update: Partial<Project> = { ...patch, updatedAt: nowIso() };
-  if (patch.description !== undefined) {
+  // Key presence, not value, decides whether the description was edited:
+  // clearing it arrives as undefined/"" and must tombstone the CRDT too,
+  // or a later merge would resurrect the old text.
+  if ("description" in patch) {
     const prevText = project.description ?? "";
     const nextText = patch.description ?? "";
     if (nextText !== prevText) {

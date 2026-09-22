@@ -16,20 +16,17 @@ import { arrayMove, sortableKeyboardCoordinates } from "@dnd-kit/sortable";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Archive, Paperclip } from "lucide-react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import { db } from "../../db/database";
-import type { Tag, Task, TaskStatus } from "../../shared/types";
+import type { Tag, Task, TaskStatus, Priority } from "../../shared/types";
 import { TASK_STATUSES } from "../../shared/types";
 import { compareSortOrder } from "../../shared/utils/ordering";
 import { markDragEnded } from "../../store/uiStore";
 import { Column } from "./Column";
-import {
-  ActiveFilterChips,
-  EMPTY_FILTERS,
-  FilterBar,
-  taskMatchesFilters,
-  type BoardFilters,
-} from "./FilterBar";
+import { COLUMN_TITLES } from "./columns";
+import { ActiveFilterChips, FilterBar } from "./FilterBar";
+import { SavedViews } from "./SavedViews";
+import { taskMatchesFilters, type BoardFilters } from "./filters";
 import { ProjectMenu } from "../projects/ProjectMenu";
 import { requestMove } from "./requestMove";
 import { TaskCardContent, type TaskCardData } from "./TaskCard";
@@ -51,7 +48,7 @@ const EMPTY_COLUMNS: ColumnIds = { backlog: [], ready: [], focus: [], done: [] }
 
 export function BoardPage() {
   const { projectId = "" } = useParams();
-  const project = useLiveQuery(() => db.projects.get(projectId), [projectId]);
+  const project = useLiveQuery(async () => (await db.projects.get(projectId)) ?? null, [projectId]);
   const tasks = useLiveQuery(
     () =>
       db.tasks
@@ -79,7 +76,38 @@ export function BoardPage() {
     [projectId],
   );
 
-  const [filters, setFilters] = useState<BoardFilters>(EMPTY_FILTERS);
+  // Filters are URL state (U08): back/forward, reload, bookmarks and
+  // shared links reproduce the same view.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const filters = useMemo<BoardFilters>(
+    () => ({
+      search: searchParams.get("q") ?? "",
+      priorities: (searchParams.get("pr")?.split(",").filter(Boolean) ?? []) as Priority[],
+      tagIds: searchParams.get("tags")?.split(",").filter(Boolean) ?? [],
+      due: (searchParams.get("due") as BoardFilters["due"] | null) ?? "all",
+    }),
+    [searchParams],
+  );
+  const setFilters = useCallback(
+    (next: BoardFilters) => {
+      setSearchParams(
+        (prev) => {
+          const params = new URLSearchParams(prev);
+          const assign = (key: string, value: string) => {
+            if (value) params.set(key, value);
+            else params.delete(key);
+          };
+          assign("q", next.search);
+          assign("pr", next.priorities.join(","));
+          assign("tags", next.tagIds.join(","));
+          assign("due", next.due === "all" ? "" : next.due);
+          return params;
+        },
+        { replace: true },
+      );
+    },
+    [setSearchParams],
+  );
   const [activeTaskId, setActiveTaskId] = useState<string>();
   const [autoAddColumn, setAutoAddColumn] = useState<TaskStatus>();
   const searchRef = useRef<HTMLInputElement>(null);
@@ -312,10 +340,18 @@ export function BoardPage() {
       if (before.join() === current.join()) return;
     }
 
-    void requestMove(activeId, container, targetIndex);
+    void requestMove(activeId, container, targetIndex).then((moved) => {
+      // A failed move must not leave the optimistic layout lying about
+      // where the card is — snap back to persisted reality (C10).
+      if (!moved) applyLayout(layoutFromData());
+    });
   };
 
-  if (!project) {
+  // undefined = the query is still resolving; null = genuinely missing (U02).
+  if (project === undefined) {
+    return <div className="p-8 text-sm text-zinc-500">Loading…</div>;
+  }
+  if (project === null) {
     return <div className="p-8 text-sm text-zinc-500">This project does not exist.</div>;
   }
 
@@ -360,6 +396,7 @@ export function BoardPage() {
           {project.description}
         </p>
       )}
+      <SavedViews projectId={projectId} filters={filters} onApply={setFilters} />
       <ActiveFilterChips
         filters={filters}
         tags={usedTags ?? []}
@@ -378,7 +415,26 @@ export function BoardPage() {
           setColumnIds(layoutFromData());
         }}
       >
-        <div className="flex min-h-0 flex-1 gap-3 overflow-x-auto p-4">
+        {/* Mobile column jumper (U09): the board scroll-snaps per column
+            below md, and these chips jump straight to one. */}
+        <div className="flex gap-1.5 overflow-x-auto border-b border-edge-soft bg-card px-4 py-1.5 md:hidden">
+          {TASK_STATUSES.map((status) => (
+            <button
+              key={status}
+              type="button"
+              onClick={() =>
+                document
+                  .getElementById(`board-col-${status}`)
+                  ?.scrollIntoView({ behavior: "smooth", inline: "start", block: "nearest" })
+              }
+              className="shrink-0 rounded-full bg-white/5 px-3 py-1 text-xs text-zinc-300"
+            >
+              {COLUMN_TITLES[status]}
+              <span className="ml-1.5 tabular-nums text-zinc-500">{columnIds[status].length}</span>
+            </button>
+          ))}
+        </div>
+        <div className="flex min-h-0 flex-1 snap-x snap-mandatory gap-3 overflow-x-auto p-4 md:snap-none">
           {TASK_STATUSES.map((status) => (
             <Column
               key={status}

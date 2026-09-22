@@ -12,6 +12,22 @@ export default defineConfig({
       "/api": "http://localhost:3001",
     },
   },
+  build: {
+    rollupOptions: {
+      output: {
+        // Stable vendor chunks (P01): the app chunk stays under the 500 kB
+        // budget and framework updates don't invalidate app-code caching.
+        manualChunks(id: string) {
+          if (id.includes("node_modules")) {
+            if (/[/\\](react|react-dom|scheduler|react-router)[/\\@]?/.test(id)) return "react";
+            if (/[/\\](dexie|zustand)/.test(id)) return "data";
+            if (id.includes("@dnd-kit")) return "dnd";
+          }
+          return undefined;
+        },
+      },
+    },
+  },
   test: {
     environment: "jsdom",
     setupFiles: ["./src/test/setup.ts"],

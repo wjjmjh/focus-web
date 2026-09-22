@@ -89,7 +89,10 @@ select option {
 }
 
 .priority-slider:focus-visible {
-  outline: none;
+  /* The track is the visible focus target (U06). */
+  outline: 2px solid rgb(16 185 129 / 0.7);
+  outline-offset: 2px;
+  border-radius: 0.5rem;
 }
 
 .priority-slider::-webkit-slider-runnable-track {
@@ -186,4 +189,28 @@ select option {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+
+/* Keyboard focus is always visible (U06); pointer clicks stay clean. */
+:focus-visible {
+  outline: 2px solid rgb(16 185 129 / 0.7);
+  outline-offset: 1px;
+}
+
+/* Text-entry controls carry their own focus affordance (the emerald
+   border via focus:border-*): the global ring would double up into an
+   ugly two-edged glow. Checkboxes/radios/ranges keep the ring — they have
+   no border treatment of their own. */
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: none;
+}
+
+/* Tailwind v4 custom variant fallback: reveal on coarse pointers. */
+@media (pointer: coarse) {
+  .pointer-coarse\:flex { display: flex; }
+  .pointer-coarse\:inline-flex { display: inline-flex; }
+  .pointer-coarse\:visible { visibility: visible; }
 }

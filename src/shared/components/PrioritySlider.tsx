@@ -3,16 +3,7 @@ import { PRIORITY_META } from "./PriorityBadge";
 
 const ORDER: Priority[] = ["none", "low", "medium", "high", "critical"];
 
-/** Priority palette as hex, matching PRIORITY_META's Tailwind classes. */
-const COLORS: Record<Priority, string> = {
-  none: "#52525b",
-  low: "#38bdf8",
-  medium: "#fcd34d",
-  high: "#fb923c",
-  critical: "#f87171",
-};
-
-const SPECTRUM = `linear-gradient(to right, ${ORDER.map((p) => COLORS[p]).join(", ")})`;
+const SPECTRUM = `linear-gradient(to right, ${ORDER.map((p) => PRIORITY_META[p].hex).join(", ")})`;
 
 /**
  * Priority as a discrete slider over the color spectrum: drag the thumb,
@@ -53,7 +44,7 @@ export function PrioritySlider({
           aria-label="Priority"
           aria-valuetext={PRIORITY_META[value].label}
           className="priority-slider relative w-full"
-          style={{ "--thumb-color": COLORS[value] } as React.CSSProperties}
+          style={{ "--thumb-color": PRIORITY_META[value].hex } as React.CSSProperties}
         />
       </div>
       <div className="mt-1 flex justify-between">
@@ -62,7 +53,7 @@ export function PrioritySlider({
             key={p}
             type="button"
             onClick={() => onChange(p)}
-            className={`text-[10px] font-medium first:text-left last:text-right ${
+            className={`text-[11px] font-medium first:text-left last:text-right ${
               p === value ? PRIORITY_META[p].text : "text-zinc-600 hover:text-zinc-400"
             }`}
           >

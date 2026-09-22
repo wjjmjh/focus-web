@@ -1,5 +1,5 @@
 import { db } from "../db/database";
-import type { Priority, Task, TaskStatus } from "../shared/types";
+import type { Priority, Task, TaskStatus, TextCrdtElement } from "../shared/types";
 import {
   compareSortOrder,
   orderForAppend,
@@ -8,7 +8,7 @@ import {
 import { nowIso } from "../shared/utils/time";
 import { activityRecord } from "./activity";
 import { seedTagClocks, updateTagClocks } from "./orSet";
-import { applyTextEdit, crdtFromText } from "./textCrdt";
+import { applyTextEdit, crdtFromText, mergeCrdt, textOf } from "./textCrdt";
 import { closeSessionsForTask, openSession } from "./focusService";
 import { deleteAttachment } from "./attachmentService";
 
@@ -74,6 +74,8 @@ export async function createTask(
 export interface TaskPatch {
   title?: string;
   description?: string;
+  /** The document state the description draft was typed against (C04). */
+  descriptionBase?: { text: string; crdt: TextCrdtElement[] };
   priority?: Priority;
   dueDate?: string | null;
 }
@@ -88,10 +90,26 @@ export async function updateTask(id: string, patch: TaskPatch): Promise<void> {
       const prevText = task.description ?? "";
       const nextText = patch.description || "";
       if (nextText !== prevText) {
-        const prevCrdt = task.descriptionCrdt ?? crdtFromText(prevText);
-        update.descriptionCrdt = applyTextEdit(prevCrdt, prevText, nextText);
+        // The edit is expressed against the draft's base document when the
+        // caller provides one, then merged with the latest replica state:
+        // remote text that arrived while the user was typing survives
+        // instead of being read as an intentional deletion (C04).
+        const latestCrdt = task.descriptionCrdt ?? crdtFromText(prevText);
+        if (patch.descriptionBase && patch.descriptionBase.text !== prevText) {
+          const edited = applyTextEdit(
+            patch.descriptionBase.crdt,
+            patch.descriptionBase.text,
+            nextText,
+          );
+          update.descriptionCrdt = mergeCrdt(latestCrdt, edited);
+          update.description = textOf(update.descriptionCrdt) || undefined;
+        } else {
+          update.descriptionCrdt = applyTextEdit(latestCrdt, prevText, nextText);
+          update.description = patch.description || undefined;
+        }
+      } else {
+        update.description = patch.description || undefined;
       }
-      update.description = patch.description || undefined;
     }
     if (patch.priority !== undefined && patch.priority !== task.priority) {
       update.priority = patch.priority;

@@ -12,13 +12,8 @@ import { TagChip } from "../../shared/components/TagChip";
 import type { Tag, Task } from "../../shared/types";
 import { formatDuration } from "../../shared/utils/time";
 import { reportError, useUiStore } from "../../store/uiStore";
-import {
-  ActiveFilterChips,
-  EMPTY_FILTERS,
-  FilterBar,
-  taskMatchesFilters,
-  type BoardFilters,
-} from "../board/FilterBar";
+import { ActiveFilterChips, FilterBar } from "../board/FilterBar";
+import { EMPTY_FILTERS, taskMatchesFilters, type BoardFilters } from "../board/filters";
 
 const PAGE_SIZE = 50;
 
@@ -32,7 +27,7 @@ export function ProjectArchivePage() {
   const { projectId = "" } = useParams();
   const openTask = useUiStore((s) => s.openTask);
 
-  const project = useLiveQuery(() => db.projects.get(projectId), [projectId]);
+  const project = useLiveQuery(async () => (await db.projects.get(projectId)) ?? null, [projectId]);
   const archived = useLiveQuery(
     () =>
       db.tasks
@@ -119,7 +114,11 @@ export function ProjectArchivePage() {
   const filtered = (archived ?? []).filter((t) => taskMatchesFilters(t, filters, tagById));
   const visible = filtered.slice(0, limit);
 
-  if (!project) {
+  // undefined = the query is still resolving; null = genuinely missing (U02).
+  if (project === undefined) {
+    return <div className="p-8 text-sm text-zinc-500">Loading…</div>;
+  }
+  if (project === null) {
     return <div className="p-8 text-sm text-zinc-500">This project does not exist.</div>;
   }
 
@@ -284,7 +283,7 @@ function ArchivedRow({
             reportError(err, "The task could not be restored."),
           );
         }}
-        className="invisible flex items-center gap-1 rounded-lg px-2 py-1 text-sm text-zinc-400 hover:bg-white/5 group-hover:visible"
+        className="invisible flex items-center gap-1 rounded-lg px-2 py-1 text-sm text-zinc-400 hover:bg-white/5 group-hover:visible group-focus-within:visible pointer-coarse:visible"
       >
         <ArchiveRestore className="h-4 w-4" aria-hidden />
         Restore
@@ -295,7 +294,7 @@ function ArchivedRow({
           e.stopPropagation();
           onDelete();
         }}
-        className="invisible rounded-lg px-2 py-1 text-red-400 hover:bg-red-500/10 group-hover:visible"
+        className="invisible rounded-lg px-2 py-1 text-red-400 hover:bg-red-500/10 group-hover:visible group-focus-within:visible pointer-coarse:visible"
         aria-label={`Delete ${t.title}`}
       >
         <Trash2 className="h-4 w-4" />
