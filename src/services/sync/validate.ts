@@ -45,6 +45,12 @@ const rowSchemas: Record<string, z.ZodType> = {
         .string()
         .refine((v) => !Number.isNaN(Date.parse(v)), { message: "not a valid date" })
         .optional(),
+      recurrence: z
+        .object({
+          freq: z.enum(["daily", "weekly", "monthly"]),
+          interval: z.number().int().min(1).max(365),
+        })
+        .optional(),
       sortOrder: z.union([z.string(), z.number()]),
       createdAt: iso,
       updatedAt: iso,

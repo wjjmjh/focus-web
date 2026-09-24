@@ -1,5 +1,5 @@
 import { db } from "../db/database";
-import type { Priority, Task, TaskStatus, TextCrdtElement } from "../shared/types";
+import type { Priority, Task, TaskRecurrence, TaskStatus, TextCrdtElement } from "../shared/types";
 import {
   compareSortOrder,
   orderForAppend,
@@ -11,6 +11,7 @@ import { seedTagClocks, updateTagClocks } from "./orSet";
 import { applyTextEdit, crdtFromText, mergeCrdt, textOf } from "./textCrdt";
 import { closeSessionsForTask, openSession } from "./focusService";
 import { deleteAttachment } from "./attachmentService";
+import { localDateOnly, nextOccurrence } from "./recurrence";
 
 function boardTasksQuery(projectId: string, status: TaskStatus) {
   return db.tasks
@@ -29,6 +30,7 @@ export interface NewTaskExtras {
   description?: string;
   dueDate?: string;
   tagIds?: string[];
+  recurrence?: TaskRecurrence;
 }
 
 export async function createTask(
@@ -51,7 +53,13 @@ export async function createTask(
       status,
       priority: extras.priority ?? "none",
       ...(description ? { description } : {}),
-      ...(extras.dueDate ? { dueDate: extras.dueDate } : {}),
+      // A repeat rule needs an anchor date to advance from.
+      ...(extras.dueDate
+        ? { dueDate: extras.dueDate }
+        : extras.recurrence
+          ? { dueDate: localDateOnly(new Date()) }
+          : {}),
+      ...(extras.recurrence ? { recurrence: extras.recurrence } : {}),
       tagIds: extras.tagIds ?? [],
       ...(extras.tagIds?.length ? { tagClocks: seedTagClocks(extras.tagIds) } : {}),
       sortOrder: orderForAppend(column.map((t) => t.sortOrder)),
@@ -78,6 +86,7 @@ export interface TaskPatch {
   descriptionBase?: { text: string; crdt: TextCrdtElement[] };
   priority?: Priority;
   dueDate?: string | null;
+  recurrence?: TaskRecurrence | null;
 }
 
 export async function updateTask(id: string, patch: TaskPatch): Promise<void> {
@@ -126,6 +135,20 @@ export async function updateTask(id: string, patch: TaskPatch): Promise<void> {
         );
       }
     }
+    if (patch.recurrence !== undefined) {
+      const next = patch.recurrence ?? undefined;
+      const prev = task.recurrence;
+      if (next?.freq !== prev?.freq || next?.interval !== prev?.interval) {
+        update.recurrence = next;
+        // A repeat rule needs an anchor date to advance from.
+        if (next && task.dueDate === undefined && update.dueDate === undefined) {
+          update.dueDate = localDateOnly(new Date());
+          await db.taskActivities.add(
+            activityRecord(id, "due_date_changed", { from: null, to: update.dueDate }),
+          );
+        }
+      }
+    }
     await db.tasks.update(id, update);
   });
 }
@@ -153,27 +176,47 @@ export async function moveTask(
     const fromStatus = task.status;
     const now = nowIso();
 
-    const column = (await sortedColumn(task.projectId, toStatus)).filter((t) => t.id !== taskId);
+    // Completing a recurring task rolls the SAME row forward: the
+    // completion is recorded as an activity (that is where insights count
+    // it), then the task lands back in Backlog with the next due date.
+    // One row for the task's whole life means offline devices can never
+    // spawn duplicate occurrences — concurrent completions are ordinary
+    // field writes that LWW-merge to one winner.
+    const recurring =
+      toStatus === "done" && fromStatus !== "done" && task.recurrence !== undefined;
+    const landStatus: TaskStatus = recurring ? "backlog" : toStatus;
+
+    const column = (await sortedColumn(task.projectId, landStatus)).filter(
+      (t) => t.id !== taskId,
+    );
     const orders = column.map((t) => t.sortOrder);
     const sortOrder =
-      targetIndex === undefined ? orderForAppend(orders) : orderForInsert(orders, targetIndex);
+      targetIndex === undefined || recurring
+        ? orderForAppend(orders)
+        : orderForInsert(orders, targetIndex);
 
-    const patch: Partial<Task> = { status: toStatus, sortOrder, updatedAt: now };
+    const patch: Partial<Task> = { status: landStatus, sortOrder, updatedAt: now };
     let completed = false;
 
-    if (toStatus === "done" && fromStatus !== "done") {
-      patch.completedAt = now;
+    if (recurring) {
       completed = true;
-    }
-    if (fromStatus === "done" && toStatus !== "done") {
       patch.completedAt = undefined;
+      patch.dueDate = nextOccurrence(task.recurrence!, task.dueDate ?? localDateOnly(new Date()));
+    } else {
+      if (toStatus === "done" && fromStatus !== "done") {
+        patch.completedAt = now;
+        completed = true;
+      }
+      if (fromStatus === "done" && toStatus !== "done") {
+        patch.completedAt = undefined;
+      }
     }
 
-    if (toStatus === "focus" && fromStatus !== "focus") {
+    if (landStatus === "focus" && fromStatus !== "focus") {
       await openSession(task);
       patch.focusPaused = false;
     }
-    if (fromStatus === "focus" && toStatus !== "focus") {
+    if (fromStatus === "focus" && landStatus !== "focus") {
       await closeSessionsForTask(taskId);
       patch.focusPaused = false;
     }
@@ -185,7 +228,13 @@ export async function moveTask(
         activityRecord(taskId, "status_changed", { from: fromStatus, to: toStatus }),
       );
       if (completed) {
-        await db.taskActivities.add(activityRecord(taskId, "completed"));
+        await db.taskActivities.add(
+          activityRecord(
+            taskId,
+            "completed",
+            recurring ? { recurring: true, occurrence: task.dueDate ?? null } : undefined,
+          ),
+        );
       }
     }
 

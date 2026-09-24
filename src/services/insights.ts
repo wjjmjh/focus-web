@@ -1,5 +1,5 @@
 import { addWeeks, startOfWeek } from "date-fns";
-import type { FocusSession, Priority, Project, Task } from "../shared/types";
+import type { FocusSession, Priority, Project, Task, TaskActivity } from "../shared/types";
 import { formatDuration } from "../shared/utils/time";
 
 /**
@@ -44,6 +44,8 @@ export function computeWeeklyInsights(
     sessions: FocusSession[];
     tasks: Task[];
     projects: Project[];
+    /** Needed to count recurring completions: a rolled task never keeps completedAt. */
+    activities?: TaskActivity[];
   },
   now: Date = new Date(),
 ): WeeklyInsights {
@@ -60,6 +62,8 @@ export function computeRangeInsights(
     sessions: FocusSession[];
     tasks: Task[];
     projects: Project[];
+    /** Needed to count recurring completions: a rolled task never keeps completedAt. */
+    activities?: TaskActivity[];
   },
   weekStart: Date,
   weekEnd: Date,
@@ -86,12 +90,20 @@ export function computeRangeInsights(
     if (task) byPriority[task.priority] += ms;
   }
 
-  const completedCount = input.tasks.filter(
-    (t) =>
-      t.completedAt !== undefined &&
-      Date.parse(t.completedAt) >= weekStart.getTime() &&
-      Date.parse(t.completedAt) < weekEnd.getTime(),
-  ).length;
+  const inRange = (iso: string) =>
+    Date.parse(iso) >= weekStart.getTime() && Date.parse(iso) < weekEnd.getTime();
+  // Ordinary completions live on the task; recurring completions live only
+  // in the activity log, because completing a recurring task rolls the row
+  // forward instead of parking it in Done. No overlap: a recurring
+  // completion never sets completedAt.
+  const completedCount =
+    input.tasks.filter((t) => t.completedAt !== undefined && inRange(t.completedAt)).length +
+    (input.activities ?? []).filter(
+      (a) =>
+        a.type === "completed" &&
+        (a.metadata as { recurring?: boolean } | undefined)?.recurring === true &&
+        inRange(a.createdAt),
+    ).length;
 
   const remainingByPriority: Record<Priority, number> = { ...EMPTY_PRIORITY_RECORD };
   for (const t of input.tasks) {

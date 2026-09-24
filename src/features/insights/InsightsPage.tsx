@@ -49,15 +49,16 @@ export function InsightsPage() {
   );
   const loadFromISO = prevStart.toISOString();
   const data = useLiveQuery(async () => {
-    const [startedIn, endedIn, open, tasks, projects] = await Promise.all([
+    const [startedIn, endedIn, open, tasks, projects, activities] = await Promise.all([
       db.focusSessions.where("startedAt").aboveOrEqual(loadFromISO).toArray(),
       db.focusSessions.where("endedAt").aboveOrEqual(loadFromISO).toArray(),
       db.focusSessions.filter((s) => s.endedAt === undefined).toArray(),
       db.tasks.toArray(),
       db.projects.toArray(),
+      db.taskActivities.filter((a) => a.type === "completed" && a.createdAt >= loadFromISO).toArray(),
     ]);
     const byId = new Map([...startedIn, ...endedIn, ...open].map((s) => [s.id, s]));
-    return { sessions: [...byId.values()], tasks, projects };
+    return { sessions: [...byId.values()], tasks, projects, activities };
   }, [loadFromISO]);
 
   const insights = useMemo(

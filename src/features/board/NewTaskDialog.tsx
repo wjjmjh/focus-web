@@ -7,7 +7,8 @@ import { DropOverlay } from "../../shared/components/DropOverlay";
 import { useFileDrop } from "../../shared/hooks/useFileDrop";
 import { DueDatePicker } from "../../shared/components/DueDatePicker";
 import { PrioritySlider } from "../../shared/components/PrioritySlider";
-import type { AttachmentKind, Priority, TaskStatus } from "../../shared/types";
+import { RecurrencePicker } from "../../shared/components/RecurrencePicker";
+import type { AttachmentKind, Priority, TaskRecurrence, TaskStatus } from "../../shared/types";
 import { reportError } from "../../store/uiStore";
 import { TagListEditor } from "../tasks/TagPicker";
 
@@ -29,6 +30,7 @@ export function NewTaskDialog({ projectId, status, onClose }: NewTaskDialogProps
   const [description, setDescription] = useState("");
   const [priority, setPriority] = useState<Priority>("none");
   const [dueDate, setDueDate] = useState("");
+  const [recurrence, setRecurrence] = useState<TaskRecurrence | undefined>(undefined);
   const [tagIds, setTagIds] = useState<string[]>([]);
   // Staged uploads, tagged with the section they were added from — the same
   // media/file split the task panel uses; uploaded after the task exists.
@@ -68,6 +70,7 @@ export function NewTaskDialog({ projectId, status, onClose }: NewTaskDialogProps
         priority,
         description,
         dueDate: dueDate || undefined,
+        recurrence,
         tagIds,
       });
     } catch (err) {
@@ -128,6 +131,16 @@ export function NewTaskDialog({ projectId, status, onClose }: NewTaskDialogProps
               onChange={(next) => setDueDate(next ?? "")}
             />
           </div>
+        </div>
+
+        <div>
+          <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-zinc-400">
+            Repeat
+          </span>
+          <RecurrencePicker value={recurrence} onChange={setRecurrence} />
+          {recurrence && !dueDate && (
+            <p className="mt-1 text-xs text-zinc-500">Repeats from today; set a due date to anchor it.</p>
+          )}
         </div>
 
         <div>

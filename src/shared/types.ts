@@ -36,6 +36,19 @@ export interface TextCrdtElement {
   d?: 1;
 }
 
+/**
+ * Repeat rule. A recurring task is ONE row for its whole life: completing
+ * it records the completion and rolls the same row back to Backlog with
+ * the next due date. Nothing is ever spawned, so offline devices cannot
+ * duplicate occurrences and concurrent completions merge as ordinary
+ * field-LWW writes.
+ */
+export interface TaskRecurrence {
+  freq: "daily" | "weekly" | "monthly";
+  /** Every N days/weeks/months; >= 1. */
+  interval: number;
+}
+
 export interface Task {
   id: string;
   projectId: string;
@@ -53,6 +66,8 @@ export interface Task {
   dueDate?: string;
   /** A focused task whose timer is paused: in the Focus column, no open session. */
   focusPaused?: boolean;
+  /** Repeat rule; completing the task rolls it forward instead of finishing it. */
+  recurrence?: TaskRecurrence;
   tagIds: string[];
   /** OR-Set clocks for `tagIds`; concurrent tag adds/removes merge. */
   tagClocks?: TagClocks;

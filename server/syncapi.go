@@ -453,6 +453,19 @@ var opIDPattern = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
 
 var taskStatuses = map[string]bool{"backlog": true, "ready": true, "focus": true, "done": true}
 var taskPriorities = map[string]bool{"none": true, "low": true, "medium": true, "high": true, "critical": true}
+var recurrenceFreqs = map[string]bool{"daily": true, "weekly": true, "monthly": true}
+
+// validRecurrence checks a task's repeat rule: {freq, interval} with a
+// known frequency and a whole interval between 1 and 365.
+func validRecurrence(rec any) bool {
+	m, ok := rec.(map[string]any)
+	if !ok {
+		return false
+	}
+	freq, _ := m["freq"].(string)
+	iv, ivOk := m["interval"].(float64)
+	return recurrenceFreqs[freq] && ivOk && iv >= 1 && iv <= 365 && iv == float64(int(iv))
+}
 
 // isFlexibleDate accepts full timestamps and bare dates ("2026-08-09"),
 // which due dates legitimately use (R11).
@@ -611,6 +624,9 @@ func validateRecordShape(table string, obj map[string]any) string {
 		}
 		if due, present := obj["dueDate"]; present && !isFlexibleDate(due) {
 			return "task dueDate invalid"
+		}
+		if rec, present := obj["recurrence"]; present && !validRecurrence(rec) {
+			return "task recurrence invalid"
 		}
 		switch obj["sortOrder"].(type) {
 		case string, float64:

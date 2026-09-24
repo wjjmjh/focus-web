@@ -1,6 +1,6 @@
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Archive, GripVertical, Pause, Paperclip, Play, RotateCcw, Timer, Trash2 } from "lucide-react";
+import { Archive, GripVertical, Pause, Paperclip, Play, Repeat, RotateCcw, Timer, Trash2 } from "lucide-react";
 import { useState } from "react";
 import type { FocusSession, Tag, Task } from "../../shared/types";
 import { PriorityBadge } from "../../shared/components/PriorityBadge";
@@ -15,6 +15,7 @@ import {
 } from "../../services/focusService";
 import { archiveTask, deleteTask, restoreTask } from "../../services/taskService";
 import { dueState, formatDuration } from "../../shared/utils/time";
+import { recurrenceLabel } from "../../services/recurrence";
 import { lastDragEndedAt, reportError, useUiStore } from "../../store/uiStore";
 
 export interface TaskCardData {
@@ -190,10 +191,15 @@ export function TaskCardContent({
           ))}
         </div>
       )}
-      {(due || sessions.length > 0 || attachmentCount > 0 || paused) && (
+      {(due || task.recurrence || sessions.length > 0 || attachmentCount > 0 || paused) && (
         <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-zinc-500">
           {due && (
             <span className={due.overdue ? "font-semibold text-red-400" : ""}>{due.label}</span>
+          )}
+          {task.recurrence && (
+            <span title={recurrenceLabel(task.recurrence)} className="inline-flex items-center">
+              <Repeat className="h-3 w-3" aria-label={recurrenceLabel(task.recurrence)} />
+            </span>
           )}
           {sessions.length > 0 &&
             (hasOpenSession ? (

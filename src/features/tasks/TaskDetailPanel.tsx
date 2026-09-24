@@ -13,6 +13,7 @@ import {
 } from "../../services/taskService";
 import { ConfirmDialog } from "../../shared/components/Dialog";
 import { DueDatePicker } from "../../shared/components/DueDatePicker";
+import { RecurrencePicker } from "../../shared/components/RecurrencePicker";
 import { PrioritySlider } from "../../shared/components/PrioritySlider";
 import type { AttachmentKind, Task, TaskStatus, TextCrdtElement } from "../../shared/types";
 import { TASK_STATUSES } from "../../shared/types";
@@ -33,7 +34,7 @@ const OWN_EDIT_MS = 1500;
 /** How long the collaborator-changed highlight plays. */
 const FLASH_MS = 1600;
 
-type FlashField = "title" | "description" | "priority" | "dueDate" | "status" | "tags";
+type FlashField = "title" | "description" | "priority" | "dueDate" | "recurrence" | "status" | "tags";
 
 /**
  * Live collaborative task editor: every field commits as it is changed —
@@ -213,6 +214,11 @@ export function TaskDetailPanel({ taskId }: { taskId: string }) {
     if ((prev.description ?? "") !== (task.description ?? "")) changed.push("description");
     if (prev.priority !== task.priority) changed.push("priority");
     if ((prev.dueDate ?? "") !== (task.dueDate ?? "")) changed.push("dueDate");
+    if (
+      prev.recurrence?.freq !== task.recurrence?.freq ||
+      prev.recurrence?.interval !== task.recurrence?.interval
+    )
+      changed.push("recurrence");
     if (prev.status !== task.status) changed.push("status");
     if (prev.tagIds.join(",") !== task.tagIds.join(",")) changed.push("tags");
     const now = Date.now();
@@ -351,6 +357,13 @@ export function TaskDetailPanel({ taskId }: { taskId: string }) {
             <DueDatePicker
               value={task.dueDate}
               onChange={(dueDate) => commitPatch("dueDate", { dueDate })}
+            />
+          </Field>
+
+          <Field label="Repeat" flash={flashes.recurrence !== undefined}>
+            <RecurrencePicker
+              value={task.recurrence}
+              onChange={(recurrence) => commitPatch("recurrence", { recurrence: recurrence ?? null })}
             />
           </Field>
 

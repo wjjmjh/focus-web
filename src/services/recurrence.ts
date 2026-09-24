@@ -1,0 +1,75 @@
+import type { TaskRecurrence } from "../shared/types";
+import { serverNow } from "./clock";
+
+/**
+ * Recurrence math for rolling tasks. Everything here is a pure function of
+ * (rule, current due, today): completion advances the SAME task row, so
+ * determinism — not spawning — is what keeps devices convergent. The next
+ * due is derived from the current due (never from "now"), which makes an
+ * early completion move to the occurrence after the printed one, and an
+ * overdue completion catch up past today instead of landing in the past.
+ */
+
+/** Local date-only string for a Date, matching the dueDate format. */
+export function localDateOnly(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function splitDue(due: string): { date: string; time: string } {
+  const t = due.indexOf("T");
+  return t === -1 ? { date: due, time: "" } : { date: due.slice(0, t), time: due.slice(t) };
+}
+
+function stepDate(date: string, rule: TaskRecurrence): string {
+  const [y, m, d] = date.split("-").map(Number);
+  if (rule.freq === "daily") {
+    const next = new Date(y, m - 1, d + rule.interval);
+    return localDateOnly(next);
+  }
+  if (rule.freq === "weekly") {
+    const next = new Date(y, m - 1, d + 7 * rule.interval);
+    return localDateOnly(next);
+  }
+  // Monthly: same day-of-month, clamped to the target month's length so
+  // "every month on the 31st" lands on Feb 28 instead of overflowing.
+  const targetMonth = m - 1 + rule.interval;
+  const daysInTarget = new Date(y, targetMonth + 1, 0).getDate();
+  const next = new Date(y, targetMonth, Math.min(d, daysInTarget));
+  return localDateOnly(next);
+}
+
+/**
+ * The due date after completing an occurrence: at least one step from the
+ * current due, then further steps until the date lies strictly after
+ * `today` (an overdue task catches up; it never reschedules into the past).
+ * A time-of-day suffix on the due is preserved.
+ */
+export function nextOccurrence(
+  rule: TaskRecurrence,
+  fromDue: string,
+  today: Date = new Date(serverNow()),
+): string {
+  const interval = Math.max(1, Math.floor(rule.interval));
+  const safeRule: TaskRecurrence = { freq: rule.freq, interval };
+  const { date, time } = splitDue(fromDue);
+  const todayDate = localDateOnly(today);
+  let next = stepDate(date, safeRule);
+  for (let i = 0; next <= todayDate && i < 1000; i++) {
+    next = stepDate(next, safeRule);
+  }
+  return next + time;
+}
+
+const FREQ_NOUN: Record<TaskRecurrence["freq"], string> = {
+  daily: "day",
+  weekly: "week",
+  monthly: "month",
+};
+
+export function recurrenceLabel(rule: TaskRecurrence): string {
+  const noun = FREQ_NOUN[rule.freq];
+  return rule.interval <= 1 ? `Repeats every ${noun}` : `Repeats every ${rule.interval} ${noun}s`;
+}

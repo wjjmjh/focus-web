@@ -124,6 +124,15 @@ done
 code=$(pushcode $A $GA "[{\"table\":\"tasks\",\"op\":\"put\",\"key\":\"$T\",\"data\":{\"id\":\"$T\",\"projectId\":\"$P\",\"title\":\"t\",\"status\":\"backlog\",\"priority\":\"none\",\"tagIds\":[],\"sortOrder\":\"a\",\"dueDate\":\"not-a-date\",\"createdAt\":\"$NOW\",\"updatedAt\":\"$NOW\"},\"baseVersion\":0}]")
 [ "$code" = 400 ] || fail "R11 invalid dueDate accepted ($code)"
 
+# Recurrence: a valid repeat rule round-trips; a malformed one is rejected
+RT=aaaaaaa3-3333-4333-8333-333333333333
+R=$(push $A $GA "[{\"table\":\"tasks\",\"op\":\"put\",\"key\":\"$RT\",\"data\":{\"id\":\"$RT\",\"projectId\":\"$P\",\"title\":\"habit\",\"status\":\"backlog\",\"priority\":\"none\",\"tagIds\":[],\"sortOrder\":\"a\",\"dueDate\":\"2026-09-24\",\"recurrence\":{\"freq\":\"weekly\",\"interval\":2},\"createdAt\":\"$NOW\",\"updatedAt\":\"$NOW\"},\"baseVersion\":0}]")
+echo "$R" | grep -q '"conflicts":\[\]' || fail "recurrence: valid rule conflicted: $R"
+curl -s -b $A $B/api/sync/snapshot | grep -q '"recurrence":{"freq":"weekly","interval":2}' || fail "recurrence: rule lost in snapshot"
+code=$(pushcode $A $GA "[{\"table\":\"tasks\",\"op\":\"put\",\"key\":\"$RT\",\"data\":{\"id\":\"$RT\",\"projectId\":\"$P\",\"title\":\"habit\",\"status\":\"backlog\",\"priority\":\"none\",\"tagIds\":[],\"sortOrder\":\"a\",\"recurrence\":{\"freq\":\"hourly\",\"interval\":1},\"createdAt\":\"$NOW\",\"updatedAt\":\"$NOW\"},\"baseVersion\":1}]")
+[ "$code" = 400 ] || fail "recurrence: invalid freq accepted ($code)"
+push $A $GA "[{\"table\":\"tasks\",\"op\":\"delete\",\"key\":\"$RT\"}]" >/dev/null
+
 # R07 + F06 + T03: restore with attachments; cleanup cancelled; idempotent
 printf 'keepme' | curl -s -o /dev/null -b $A -X PUT -H 'Content-Type: text/plain' --data-binary @- $B/api/files/acc-keep
 KT=aaaaaaa1-1111-4111-8111-111111111111; KA=aaaaaaa2-2222-4222-8222-222222222222
