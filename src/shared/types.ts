@@ -37,11 +37,13 @@ export interface TextCrdtElement {
 }
 
 /**
- * Repeat rule. A recurring task is ONE row for its whole life: completing
- * it records the completion and rolls the same row back to Backlog with
- * the next due date. Nothing is ever spawned, so offline devices cannot
- * duplicate occurrences and concurrent completions merge as ordinary
- * field-LWW writes.
+ * Repeat rule. The task carrying it is the TEMPLATE: its due date anchors
+ * the schedule, and the materializer auto-creates one ordinary occurrence
+ * task per schedule slot as the slot's date arrives. Ignored occurrences
+ * simply pile up as overdue; removing the rule stops future spawning.
+ * Occurrence ids are DETERMINISTIC (`<templateId>:<date>`), so two devices
+ * spawning the same slot offline produce the same row identity and the
+ * server merges them instead of duplicating.
  */
 export interface TaskRecurrence {
   freq: "daily" | "weekly" | "monthly";
@@ -66,8 +68,16 @@ export interface Task {
   dueDate?: string;
   /** A focused task whose timer is paused: in the Focus column, no open session. */
   focusPaused?: boolean;
-  /** Repeat rule; completing the task rolls it forward instead of finishing it. */
+  /** Repeat rule; this task is the template occurrences are spawned from. */
   recurrence?: TaskRecurrence;
+  /** On an occurrence: the template task it was spawned from. */
+  recurringSourceId?: string;
+  /**
+   * On a template: date-only high-water mark of already-spawned slots.
+   * Synced, so a slot another device materialized (or the user deleted)
+   * is never re-created here.
+   */
+  recurrenceSpawnedThrough?: string;
   tagIds: string[];
   /** OR-Set clocks for `tagIds`; concurrent tag adds/removes merge. */
   tagClocks?: TagClocks;

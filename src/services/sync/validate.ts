@@ -51,6 +51,8 @@ const rowSchemas: Record<string, z.ZodType> = {
           interval: z.number().int().min(1).max(365),
         })
         .optional(),
+      recurringSourceId: z.string().optional(),
+      recurrenceSpawnedThrough: z.string().optional(),
       sortOrder: z.union([z.string(), z.number()]),
       createdAt: iso,
       updatedAt: iso,

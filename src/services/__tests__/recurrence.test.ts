@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { localDateOnly, nextOccurrence, recurrenceLabel } from "../recurrence";
+import { localDateOnly, nextOccurrence, occurrencesBetween, recurrenceLabel } from "../recurrence";
 
-// nextOccurrence is a pure function of (rule, current due, today): the
-// rolling-task model relies on that determinism instead of spawning rows.
+// Pure schedule math: occurrencesBetween drives the spawn-model
+// materializer; nextOccurrence remains the general "next slot" helper.
 describe("recurrence math", () => {
   const today = new Date(2026, 8, 24); // 2026-09-24 local
 
@@ -53,6 +53,24 @@ describe("recurrence math", () => {
 
   it("tolerates a nonsense interval by clamping to 1", () => {
     expect(nextOccurrence({ freq: "daily", interval: 0 }, "2026-09-24", today)).toBe("2026-09-25");
+  });
+
+  it("occurrencesBetween walks the anchored grid, exclusive-after to inclusive-through", () => {
+    expect(
+      occurrencesBetween({ freq: "daily", interval: 1 }, "2026-09-20", "2026-09-20", "2026-09-24"),
+    ).toEqual(["2026-09-21", "2026-09-22", "2026-09-23", "2026-09-24"]);
+    // Watermark skips already-spawned slots.
+    expect(
+      occurrencesBetween({ freq: "daily", interval: 1 }, "2026-09-20", "2026-09-22", "2026-09-24"),
+    ).toEqual(["2026-09-23", "2026-09-24"]);
+    // Weekly keeps the anchor's weekday; nothing before it has arrived.
+    expect(
+      occurrencesBetween({ freq: "weekly", interval: 2 }, "2026-09-10", "2026-09-10", "2026-10-09"),
+    ).toEqual(["2026-09-24", "2026-10-08"]);
+    // Anchor in the future: no slots yet.
+    expect(
+      occurrencesBetween({ freq: "daily", interval: 1 }, "2026-10-01", "2026-10-01", "2026-09-24"),
+    ).toEqual([]);
   });
 
   it("labels rules for the card tooltip", () => {

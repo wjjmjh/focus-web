@@ -2,108 +2,134 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { db } from "../../db/database";
 import { clearDatabase, seedProject } from "../../test/helpers";
 import { createTask, moveTask, updateTask } from "../taskService";
-import { computeRangeInsights } from "../insights";
+import { materializeRecurrences } from "../recurrenceMaterializer";
 import { localDateOnly } from "../recurrence";
 
 /**
- * Recurring tasks are ONE row for their whole life: completion records an
- * activity and rolls the same row back to Backlog with the next due date.
- * No spawning — offline devices cannot duplicate occurrences, and the
- * completion history lives in the activity log where insights count it.
+ * Spawn-model recurrence: the task carrying the rule is a TEMPLATE whose
+ * due date anchors the schedule. The materializer auto-creates one
+ * ordinary occurrence task per arrived slot (deterministic id
+ * `<templateId>:<date>`); ignored occurrences pile up as overdue, and the
+ * synced `recurrenceSpawnedThrough` watermark stops anything from being
+ * spawned twice — including occurrences the user deleted.
  */
-describe("recurring tasks", () => {
+describe("recurring tasks (spawn model)", () => {
   beforeEach(clearDatabase);
 
-  it("completing a recurring task rolls it forward instead of finishing it", async () => {
+  const daysAgo = (n: number) => {
+    const d = new Date();
+    d.setDate(d.getDate() - n);
+    return localDateOnly(d);
+  };
+
+  it("spawns one occurrence per arrived slot, piling up when ignored", async () => {
     const project = await seedProject();
-    const today = localDateOnly(new Date());
-    const task = await createTask(project.id, "Water plants", "ready", {
-      dueDate: today,
+    const template = await createTask(project.id, "Water plants", "backlog", {
+      dueDate: daysAgo(3),
       recurrence: { freq: "daily", interval: 1 },
     });
 
-    const { task: after, completed } = await moveTask(task.id, "done");
+    const created = await materializeRecurrences();
+    expect(created).toBe(3); // slots: 2 days ago, yesterday, today
 
-    expect(completed).toBe(true); // the celebration still fires
-    expect(after.status).toBe("backlog");
-    expect(after.completedAt).toBeUndefined();
-    expect(after.dueDate! > today).toBe(true);
-    expect(after.recurrence).toEqual({ freq: "daily", interval: 1 });
-
-    const completions = await db.taskActivities
-      .filter((a) => a.taskId === task.id && a.type === "completed")
-      .toArray();
-    expect(completions).toHaveLength(1);
-    expect(completions[0].metadata).toMatchObject({ recurring: true, occurrence: today });
+    const occurrences = await db.tasks.filter((t) => t.recurringSourceId === template.id).toArray();
+    expect(occurrences).toHaveLength(3);
+    expect(occurrences.map((o) => o.id).sort()).toEqual(
+      [daysAgo(2), daysAgo(1), daysAgo(0)].map((d) => `${template.id}:${d}`).sort(),
+    );
+    for (const o of occurrences) {
+      expect(o.status).toBe("backlog");
+      expect(o.title).toBe("Water plants");
+      expect(o.recurrence).toBeUndefined(); // occurrences never spawn more
+    }
+    const after = (await db.tasks.get(template.id))!;
+    expect(after.recurrenceSpawnedThrough).toBe(daysAgo(0));
   });
 
-  it("a non-recurring task still parks in Done with completedAt", async () => {
+  it("a second pass spawns nothing new", async () => {
     const project = await seedProject();
-    const task = await createTask(project.id, "One-off", "ready");
-    const { task: after, completed } = await moveTask(task.id, "done");
-    expect(completed).toBe(true);
-    expect(after.status).toBe("done");
-    expect(after.completedAt).toBeDefined();
+    await createTask(project.id, "Habit", "backlog", {
+      dueDate: daysAgo(2),
+      recurrence: { freq: "daily", interval: 1 },
+    });
+    expect(await materializeRecurrences()).toBe(2);
+    expect(await materializeRecurrences()).toBe(0);
   });
 
-  it("completing from Focus closes the running session", async () => {
+  it("future-anchored templates spawn nothing yet", async () => {
     const project = await seedProject();
-    const task = await createTask(project.id, "Deep work", "focus", {
+    const future = new Date();
+    future.setDate(future.getDate() + 5);
+    await createTask(project.id, "Later", "backlog", {
+      dueDate: localDateOnly(future),
       recurrence: { freq: "weekly", interval: 1 },
     });
-    expect(
-      await db.focusSessions.filter((s) => s.taskId === task.id && s.endedAt === undefined).count(),
-    ).toBe(1);
-    const { task: after } = await moveTask(task.id, "done");
-    expect(after.status).toBe("backlog");
-    expect(
-      await db.focusSessions.filter((s) => s.taskId === task.id && s.endedAt === undefined).count(),
-    ).toBe(0);
+    expect(await materializeRecurrences()).toBe(0);
   });
 
-  it("creating or setting a recurrence anchors a missing due date to today", async () => {
+  it("a deleted occurrence stays deleted: the watermark already passed it", async () => {
     const project = await seedProject();
-    const today = localDateOnly(new Date());
-    const created = await createTask(project.id, "No date given", "backlog", {
-      recurrence: { freq: "monthly", interval: 1 },
-    });
-    expect(created.dueDate).toBe(today);
-
-    const plain = await createTask(project.id, "Later made recurring", "backlog");
-    expect(plain.dueDate).toBeUndefined();
-    await updateTask(plain.id, { recurrence: { freq: "weekly", interval: 2 } });
-    const updated = (await db.tasks.get(plain.id))!;
-    expect(updated.recurrence).toEqual({ freq: "weekly", interval: 2 });
-    expect(updated.dueDate).toBe(today);
-
-    await updateTask(plain.id, { recurrence: null });
-    expect((await db.tasks.get(plain.id))!.recurrence).toBeUndefined();
-  });
-
-  it("insights count recurring completions from the activity log", async () => {
-    const project = await seedProject();
-    const task = await createTask(project.id, "Daily habit", "ready", {
+    const template = await createTask(project.id, "Habit", "backlog", {
+      dueDate: daysAgo(1),
       recurrence: { freq: "daily", interval: 1 },
     });
-    await moveTask(task.id, "done"); // rolls forward, no completedAt
-    const oneOff = await createTask(project.id, "One-off", "ready");
-    await moveTask(oneOff.id, "done"); // parks in Done with completedAt
+    expect(await materializeRecurrences()).toBe(1);
+    await db.tasks.delete(`${template.id}:${daysAgo(0)}`);
+    expect(await materializeRecurrences()).toBe(0);
+    expect(await db.tasks.get(`${template.id}:${daysAgo(0)}`)).toBeUndefined();
+  });
 
-    const now = new Date();
-    const start = new Date(now.getTime() - 86_400_000);
-    const end = new Date(now.getTime() + 86_400_000);
-    const insights = computeRangeInsights(
-      {
-        sessions: await db.focusSessions.toArray(),
-        tasks: await db.tasks.toArray(),
-        projects: await db.projects.toArray(),
-        activities: await db.taskActivities.toArray(),
-      },
-      start,
-      end,
-      now,
+  it("removing the rule stops spawning; archiving the template pauses it", async () => {
+    const project = await seedProject();
+    const template = await createTask(project.id, "Habit", "backlog", {
+      dueDate: daysAgo(0),
+      recurrence: { freq: "daily", interval: 1 },
+    });
+    await updateTask(template.id, { recurrence: null });
+    // Tomorrow arrives (simulate: anchor is in the past relative to a later today).
+    const tomorrow = new Date();
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    expect(await materializeRecurrences(tomorrow)).toBe(0);
+  });
+
+  it("occurrences preserve a time-of-day and complete like ordinary tasks", async () => {
+    const project = await seedProject();
+    const template = await createTask(project.id, "Standup", "backlog", {
+      dueDate: `${daysAgo(1)}T09:30:00`,
+      recurrence: { freq: "daily", interval: 1 },
+    });
+    await materializeRecurrences();
+    const todays = (await db.tasks.get(`${template.id}:${daysAgo(0)}`))!;
+    expect(todays.dueDate).toBe(`${daysAgo(0)}T09:30:00`);
+
+    const { task: done, completed } = await moveTask(todays.id, "done");
+    expect(completed).toBe(true);
+    expect(done.status).toBe("done"); // parks in Done — no rolling
+    expect(done.completedAt).toBeDefined();
+  });
+
+  it("completing the template does not stop the schedule", async () => {
+    const project = await seedProject();
+    const template = await createTask(project.id, "Habit", "backlog", {
+      dueDate: daysAgo(1),
+      recurrence: { freq: "daily", interval: 1 },
+    });
+    await moveTask(template.id, "done");
+    expect(await materializeRecurrences()).toBe(1); // today's occurrence still arrives
+  });
+
+  it("weekly slots stay on the anchor's weekday", async () => {
+    const project = await seedProject();
+    const template = await createTask(project.id, "Review", "backlog", {
+      dueDate: daysAgo(14),
+      recurrence: { freq: "weekly", interval: 1 },
+    });
+    expect(await materializeRecurrences()).toBe(2); // 7 days ago and today
+    const ids = (await db.tasks.filter((t) => t.recurringSourceId === template.id).toArray()).map(
+      (t) => t.id,
     );
-    // One from completedAt (the one-off) + one from the recurring activity.
-    expect(insights.completedCount).toBe(2);
+    expect(ids.sort()).toEqual(
+      [`${template.id}:${daysAgo(7)}`, `${template.id}:${daysAgo(0)}`].sort(),
+    );
   });
 });

@@ -11,7 +11,7 @@ import { seedTagClocks, updateTagClocks } from "./orSet";
 import { applyTextEdit, crdtFromText, mergeCrdt, textOf } from "./textCrdt";
 import { closeSessionsForTask, openSession } from "./focusService";
 import { deleteAttachment } from "./attachmentService";
-import { localDateOnly, nextOccurrence } from "./recurrence";
+import { localDateOnly } from "./recurrence";
 
 function boardTasksQuery(projectId: string, status: TaskStatus) {
   return db.tasks
@@ -176,47 +176,27 @@ export async function moveTask(
     const fromStatus = task.status;
     const now = nowIso();
 
-    // Completing a recurring task rolls the SAME row forward: the
-    // completion is recorded as an activity (that is where insights count
-    // it), then the task lands back in Backlog with the next due date.
-    // One row for the task's whole life means offline devices can never
-    // spawn duplicate occurrences — concurrent completions are ordinary
-    // field writes that LWW-merge to one winner.
-    const recurring =
-      toStatus === "done" && fromStatus !== "done" && task.recurrence !== undefined;
-    const landStatus: TaskStatus = recurring ? "backlog" : toStatus;
-
-    const column = (await sortedColumn(task.projectId, landStatus)).filter(
-      (t) => t.id !== taskId,
-    );
+    const column = (await sortedColumn(task.projectId, toStatus)).filter((t) => t.id !== taskId);
     const orders = column.map((t) => t.sortOrder);
     const sortOrder =
-      targetIndex === undefined || recurring
-        ? orderForAppend(orders)
-        : orderForInsert(orders, targetIndex);
+      targetIndex === undefined ? orderForAppend(orders) : orderForInsert(orders, targetIndex);
 
-    const patch: Partial<Task> = { status: landStatus, sortOrder, updatedAt: now };
+    const patch: Partial<Task> = { status: toStatus, sortOrder, updatedAt: now };
     let completed = false;
 
-    if (recurring) {
+    if (toStatus === "done" && fromStatus !== "done") {
+      patch.completedAt = now;
       completed = true;
+    }
+    if (fromStatus === "done" && toStatus !== "done") {
       patch.completedAt = undefined;
-      patch.dueDate = nextOccurrence(task.recurrence!, task.dueDate ?? localDateOnly(new Date()));
-    } else {
-      if (toStatus === "done" && fromStatus !== "done") {
-        patch.completedAt = now;
-        completed = true;
-      }
-      if (fromStatus === "done" && toStatus !== "done") {
-        patch.completedAt = undefined;
-      }
     }
 
-    if (landStatus === "focus" && fromStatus !== "focus") {
+    if (toStatus === "focus" && fromStatus !== "focus") {
       await openSession(task);
       patch.focusPaused = false;
     }
-    if (fromStatus === "focus" && landStatus !== "focus") {
+    if (fromStatus === "focus" && toStatus !== "focus") {
       await closeSessionsForTask(taskId);
       patch.focusPaused = false;
     }
@@ -228,13 +208,7 @@ export async function moveTask(
         activityRecord(taskId, "status_changed", { from: fromStatus, to: toStatus }),
       );
       if (completed) {
-        await db.taskActivities.add(
-          activityRecord(
-            taskId,
-            "completed",
-            recurring ? { recurring: true, occurrence: task.dueDate ?? null } : undefined,
-          ),
-        );
+        await db.taskActivities.add(activityRecord(taskId, "completed"));
       }
     }
 

@@ -2,12 +2,11 @@ import type { TaskRecurrence } from "../shared/types";
 import { serverNow } from "./clock";
 
 /**
- * Recurrence math for rolling tasks. Everything here is a pure function of
- * (rule, current due, today): completion advances the SAME task row, so
- * determinism — not spawning — is what keeps devices convergent. The next
- * due is derived from the current due (never from "now"), which makes an
- * early completion move to the occurrence after the printed one, and an
- * overdue completion catch up past today instead of landing in the past.
+ * Recurrence schedule math, all pure functions of (rule, anchor, today).
+ * The template's due date anchors a fixed grid — anchor + k*interval —
+ * so every device derives the identical slot dates, which (with
+ * deterministic occurrence ids) is what makes uncoordinated spawning
+ * duplicate-free.
  */
 
 /** Local date-only string for a Date, matching the dueDate format. */
@@ -61,6 +60,31 @@ export function nextOccurrence(
     next = stepDate(next, safeRule);
   }
   return next + time;
+}
+
+/**
+ * The schedule slots strictly after `afterDate` and no later than
+ * `throughDate` (both date-only), walking the grid anchored at the
+ * template's due date. This is what the materializer spawns from: the
+ * anchor defines the rhythm, `afterDate` is the high-water mark of slots
+ * already handled, `throughDate` is today.
+ */
+export function occurrencesBetween(
+  rule: TaskRecurrence,
+  anchorDue: string,
+  afterDate: string,
+  throughDate: string,
+): string[] {
+  const interval = Math.max(1, Math.floor(rule.interval));
+  const safeRule: TaskRecurrence = { freq: rule.freq, interval };
+  const { date } = splitDue(anchorDue);
+  const slots: string[] = [];
+  let slot = stepDate(date, safeRule);
+  for (let i = 0; slot <= throughDate && i < 1000; i++) {
+    if (slot > afterDate) slots.push(slot);
+    slot = stepDate(slot, safeRule);
+  }
+  return slots;
 }
 
 const FREQ_NOUN: Record<TaskRecurrence["freq"], string> = {
