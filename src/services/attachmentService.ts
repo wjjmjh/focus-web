@@ -37,19 +37,49 @@ export function attachmentUrl(storageKey: string): string {
   return `/api/files/${encodeURIComponent(storageKey)}?acct=${encodeURIComponent(acct)}`;
 }
 
+/** No byte has moved for this long mid-upload: the connection is dead. */
+const UPLOAD_STALL_MS = 120_000;
+/** Body fully sent; the server must answer within this window. */
+const RESPONSE_DEADLINE_MS = 60_000;
+
+/** Test seam: lets the watchdog be exercised against a scripted XHR. */
+export let createUploadXhr = (): XMLHttpRequest => new XMLHttpRequest();
+export function setCreateUploadXhr(factory: (() => XMLHttpRequest) | undefined): void {
+  createUploadXhr = factory ?? (() => new XMLHttpRequest());
+}
+
 /** Server-backed storage: file bytes live in object storage behind the API. */
 class ApiStorage implements AttachmentStorage {
   // XHR instead of fetch: it is the only way to observe UPLOAD progress,
   // which large files need for an honest UI (D08).
   save(storageKey: string, file: Blob, opts?: UploadOptions): Promise<StoredFile> {
     return new Promise((resolve, reject) => {
-      const xhr = new XMLHttpRequest();
+      const xhr = createUploadXhr();
+      // Watchdog, NOT a flat timeout (a flat limit would kill legitimately
+      // slow huge uploads): while bytes flow every progress event re-arms
+      // it, and once the body is fully handed over the server gets a fixed
+      // window to answer. 100% progress only means "handed to the network
+      // stack" — without this, a request lost between browser and server
+      // (dead keep-alive, dropped proxy connection) spins forever.
+      let watchdog: ReturnType<typeof setTimeout> | undefined;
+      let watchdogError: string | undefined;
+      const arm = (ms: number, message: string) => {
+        clearTimeout(watchdog);
+        watchdog = setTimeout(() => {
+          watchdogError = message;
+          xhr.abort();
+        }, ms);
+      };
+      const disarm = () => clearTimeout(watchdog);
       xhr.open("PUT", `/api/files/${encodeURIComponent(storageKey)}`);
       xhr.setRequestHeader("Content-Type", file.type || "application/octet-stream");
       xhr.upload.onprogress = (e) => {
+        arm(UPLOAD_STALL_MS, "the upload stalled");
         if (e.lengthComputable) opts?.onProgress?.(e.loaded / e.total);
       };
+      xhr.upload.onload = () => arm(RESPONSE_DEADLINE_MS, "the storage server did not respond");
       xhr.onload = () => {
+        disarm();
         if (xhr.status >= 200 && xhr.status < 300) {
           opts?.onProgress?.(1);
           resolve({ storageKey });
@@ -69,9 +99,22 @@ class ApiStorage implements AttachmentStorage {
           ),
         );
       };
-      xhr.onerror = () => reject(new Error("The file could not be saved to the storage server."));
-      xhr.onabort = () => reject(new DOMException("Upload cancelled.", "AbortError"));
+      xhr.onerror = () => {
+        disarm();
+        reject(new Error("The file could not be saved to the storage server."));
+      };
+      xhr.onabort = () => {
+        disarm();
+        // A watchdog abort is a FAILURE the user must see and can retry; only
+        // a user-initiated cancel is the silent AbortError path.
+        if (watchdogError !== undefined) {
+          reject(new Error(`The file could not be saved: ${watchdogError}. Please try again.`));
+          return;
+        }
+        reject(new DOMException("Upload cancelled.", "AbortError"));
+      };
       opts?.signal?.addEventListener("abort", () => xhr.abort());
+      arm(UPLOAD_STALL_MS, "the upload could not start");
       xhr.send(file);
     });
   }

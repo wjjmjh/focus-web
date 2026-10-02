@@ -80,8 +80,8 @@ export function AttachmentSection({
             </button>
           </li>
         ))}
-        {uploadingFiles.map((u, i) => (
-          <li key={`${u.file.name}-${i}`} className="flex items-center gap-2 text-sm">
+        {uploadingFiles.map((u) => (
+          <li key={u.id} className="flex items-center gap-2 text-sm">
             <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-emerald-400" aria-hidden />
             <span className="truncate text-zinc-400">{u.file.name}</span>
             <span className="shrink-0 rounded bg-emerald-500/10 px-1 text-[11px] font-medium tabular-nums text-emerald-300">

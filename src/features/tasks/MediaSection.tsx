@@ -53,9 +53,9 @@ export function MediaSection({
             onRemove={() => onRemove(a.id)}
           />
         ))}
-        {uploadingMedia.map((u, i) => (
+        {uploadingMedia.map((u) => (
           <PendingMediaTile
-            key={`${u.file.name}-${i}`}
+            key={u.id}
             file={u.file}
             progress={u.progress}
             onCancel={u.cancel}
