@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { db } from "../../db/database";
 import { clearDatabase, seedProject } from "../../test/helpers";
-import { createTask, moveTask, updateTask } from "../taskService";
+import { createTask, moveTask, stopRecurrenceFor, updateTask } from "../taskService";
 import { materializeRecurrences } from "../recurrenceMaterializer";
 import { localDateOnly } from "../recurrence";
 
@@ -116,6 +116,31 @@ describe("recurring tasks (spawn model)", () => {
     });
     await moveTask(template.id, "done");
     expect(await materializeRecurrences()).toBe(1); // today's occurrence still arrives
+  });
+
+  it("Stop repeating from any occurrence clears the template's rule for good", async () => {
+    const project = await seedProject();
+    const template = await createTask(project.id, "Habit", "backlog", {
+      dueDate: daysAgo(1),
+      recurrence: { freq: "daily", interval: 1 },
+    });
+    expect(await materializeRecurrences()).toBe(1);
+    const occurrence = (await db.tasks.get(`${template.id}:${daysAgo(0)}`))!;
+
+    await stopRecurrenceFor(occurrence);
+    expect((await db.tasks.get(template.id))!.recurrence).toBeUndefined();
+    const tomorrow = new Date();
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    expect(await materializeRecurrences(tomorrow)).toBe(0);
+
+    // Calling it on the template itself works the same way; on a task with
+    // no series it is a harmless no-op.
+    const t2 = await createTask(project.id, "Other", "backlog", {
+      recurrence: { freq: "weekly", interval: 1 },
+    });
+    await stopRecurrenceFor(t2);
+    expect((await db.tasks.get(t2.id))!.recurrence).toBeUndefined();
+    await stopRecurrenceFor(occurrence); // template rule already gone
   });
 
   it("weekly slots stay on the anchor's weekday", async () => {

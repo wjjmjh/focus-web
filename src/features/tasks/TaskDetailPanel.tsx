@@ -1,5 +1,5 @@
 import { useLiveQuery } from "dexie-react-hooks";
-import { Archive, Trash2, X } from "lucide-react";
+import { Archive, Repeat, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { db } from "../../db/database";
 import { deleteAttachment, isMediaType } from "../../services/attachmentService";
@@ -8,9 +8,11 @@ import {
   deleteTask,
   restoreTask,
   setTaskTags,
+  stopRecurrenceFor,
   updateTask,
   type TaskPatch,
 } from "../../services/taskService";
+import { recurrenceLabel } from "../../services/recurrence";
 import { ConfirmDialog } from "../../shared/components/Dialog";
 import { DueDatePicker } from "../../shared/components/DueDatePicker";
 import { RecurrencePicker } from "../../shared/components/RecurrencePicker";
@@ -45,6 +47,12 @@ type FlashField = "title" | "description" | "priority" | "dueDate" | "recurrence
  */
 export function TaskDetailPanel({ taskId }: { taskId: string }) {
   const task = useLiveQuery(() => db.tasks.get(taskId), [taskId]);
+  // The template a spawned occurrence came from: its live rule is what the
+  // Repeat field shows and what "Stop repeating" clears.
+  const template = useLiveQuery(
+    () => (task?.recurringSourceId ? db.tasks.get(task.recurringSourceId) : undefined),
+    [task?.recurringSourceId],
+  );
   const closeTask = useUiStore((s) => s.closeTask);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
 
@@ -360,12 +368,35 @@ export function TaskDetailPanel({ taskId }: { taskId: string }) {
             />
           </Field>
 
-          <Field label="Repeat" flash={flashes.recurrence !== undefined}>
-            <RecurrencePicker
-              value={task.recurrence}
-              onChange={(recurrence) => commitPatch("recurrence", { recurrence: recurrence ?? null })}
-            />
-          </Field>
+          {task.recurringSourceId && template?.recurrence ? (
+            <Field label="Repeat" flash={flashes.recurrence !== undefined}>
+              <div className="flex flex-wrap items-center gap-2 text-sm text-zinc-400">
+                <Repeat className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                <span>
+                  Auto-created · {recurrenceLabel(template.recurrence).toLowerCase()}
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void stopRecurrenceFor(task).catch((err) =>
+                      reportError(err, "The repeat rule could not be removed."),
+                    )
+                  }
+                  title="No more copies of this task will be created. Existing ones stay."
+                  className="rounded-lg bg-white/5 px-2.5 py-1 text-xs font-medium text-zinc-400 hover:bg-white/10 hover:text-red-300"
+                >
+                  Stop repeating
+                </button>
+              </div>
+            </Field>
+          ) : (
+            <Field label="Repeat" flash={flashes.recurrence !== undefined}>
+              <RecurrencePicker
+                value={task.recurrence}
+                onChange={(recurrence) => commitPatch("recurrence", { recurrence: recurrence ?? null })}
+              />
+            </Field>
+          )}
 
           <Field label="Tags" flash={flashes.tags !== undefined}>
             <TagListEditor

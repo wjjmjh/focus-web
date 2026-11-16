@@ -153,6 +153,18 @@ export async function updateTask(id: string, patch: TaskPatch): Promise<void> {
   });
 }
 
+/**
+ * Clears the repeat rule driving this task's series — from anywhere in the
+ * series: on a template its own rule, on a spawned occurrence the
+ * template's. The one-click "Stop repeating" path, so nobody has to dig
+ * the template out of Done first.
+ */
+export async function stopRecurrenceFor(task: Task): Promise<void> {
+  const templateId = task.recurrence !== undefined ? task.id : task.recurringSourceId;
+  if (!templateId) return;
+  await updateTask(templateId, { recurrence: null });
+}
+
 export interface MoveResult {
   task: Task;
   /** True when this move completed the task through an explicit user action. */

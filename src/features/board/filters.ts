@@ -45,7 +45,9 @@ export function taskMatchesFilters(
   } else if (filters.due !== "all") {
     if (!task.dueDate) return false;
     const days = differenceInCalendarDays(parseISO(task.dueDate), new Date());
-    if (filters.due === "overdue" && days >= 0) return false;
+    // Done tasks are never overdue: the filter means "needs attention
+    // past its date", and a completed task no longer does.
+    if (filters.due === "overdue" && (days >= 0 || task.status === "done")) return false;
     if (filters.due === "today" && days !== 0) return false;
     if (filters.due === "week" && (days < 0 || days > 6)) return false;
   }

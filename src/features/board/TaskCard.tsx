@@ -83,7 +83,11 @@ export function TaskCardContent({
   // Re-evaluated every minute so "due today" flips at midnight without
   // needing another data change to re-render the card (C10).
   const dueNow = useNow(60_000);
-  const due = task.dueDate ? dueState(task.dueDate, dueNow) : undefined;
+  // A completed task is never "overdue" — its date chip disappears with
+  // completion. Without this, every finished recurring occurrence (which
+  // always carries its slot date) turned the Done column red the next day.
+  const due =
+    task.dueDate && task.status !== "done" ? dueState(task.dueDate, dueNow) : undefined;
   const hasOpenSession = sessions.some((s) => s.endedAt === undefined);
   const focusMs = sumSessions(sessions);
   const paused = task.status === "focus" && task.focusPaused === true;
@@ -191,14 +195,28 @@ export function TaskCardContent({
           ))}
         </div>
       )}
-      {(due || task.recurrence || sessions.length > 0 || attachmentCount > 0 || paused) && (
+      {(due || task.recurrence || task.recurringSourceId || sessions.length > 0 || attachmentCount > 0 || paused) && (
         <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-zinc-500">
           {due && (
             <span className={due.overdue ? "font-semibold text-red-400" : ""}>{due.label}</span>
           )}
-          {task.recurrence && (
-            <span title={recurrenceLabel(task.recurrence)} className="inline-flex items-center">
-              <Repeat className="h-3 w-3" aria-label={recurrenceLabel(task.recurrence)} />
+          {(task.recurrence || task.recurringSourceId) && (
+            // Visual grammar: the template (the source of the series) gets
+            // an emerald repeat mark; an auto-created occurrence a neutral
+            // one. Cards stay quiet — the explicit wording lives in the
+            // panel, where there is room for it.
+            <span
+              title={
+                task.recurrence
+                  ? `${recurrenceLabel(task.recurrence)} — this task creates the copies`
+                  : "Auto-created by a repeating task — open to manage it"
+              }
+              className="inline-flex items-center"
+            >
+              <Repeat
+                className={`h-3 w-3 ${task.recurrence ? "text-emerald-500/80" : ""}`}
+                aria-label={task.recurrence ? recurrenceLabel(task.recurrence) : "Auto-created from a repeating task"}
+              />
             </span>
           )}
           {sessions.length > 0 &&
