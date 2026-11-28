@@ -306,7 +306,7 @@ export function TaskDetailPanel({ taskId }: { taskId: string }) {
             type="button"
             onClick={closeTask}
             aria-label="Close task details"
-            className="rounded-lg p-1 text-zinc-400 hover:bg-white/5 hover:text-zinc-300"
+            className="rounded-lg p-1.5 text-zinc-400 hover:bg-white/5 hover:text-zinc-300"
           >
             <X className="h-5 w-5" />
           </button>

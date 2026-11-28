@@ -1,5 +1,5 @@
 import { format } from "date-fns";
-import { CalendarDays, X } from "lucide-react";
+import { CalendarDays } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { DayPicker } from "react-day-picker";
 
@@ -30,7 +30,12 @@ interface DateTimePickerProps {
   onChange: (next: string | null) => void;
   /** Allow a date without a time ("All day"). Off = time always required. */
   allowAllDay?: boolean;
-  /** Show the inline clear (×) button. */
+  /**
+   * Offer a "Clear date" action inside the popover. Deliberately NOT an
+   * inline × next to the trigger: in the task panel that × sat flush with
+   * the drawer's close ×, and people clearing their due date by accident
+   * while trying to close the drawer was a recurring misclick.
+   */
   allowClear?: boolean;
   placeholder?: string;
   ariaLabel?: string;
@@ -119,32 +124,20 @@ export function DateTimePicker({
 
   return (
     <div ref={rootRef} className="relative">
-      <div className="flex items-center gap-2">
-        <button
-          type="button"
-          onClick={toggle}
-          aria-expanded={open}
-          aria-label={ariaLabel ?? (value ? `${placeholder}: ${value.replace("T", " ")}` : placeholder)}
-          className={`flex w-full items-center gap-2 rounded-lg border border-edge px-2 py-1.5 text-left text-sm hover:border-zinc-600 ${
-            value ? "text-zinc-100" : "text-zinc-500"
-          } ${open ? "border-emerald-500/60" : ""}`}
-        >
-          <CalendarDays className="h-4 w-4 shrink-0 text-zinc-400" aria-hidden />
-          {selected
-            ? format(selected, "EEE d MMM yyyy") + (time ? ` · ${time}` : "")
-            : placeholder}
-        </button>
-        {allowClear && value && (
-          <button
-            type="button"
-            onClick={() => onChange(null)}
-            aria-label="Clear date"
-            className="rounded-lg p-1.5 text-zinc-500 hover:bg-white/5 hover:text-zinc-200"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        )}
-      </div>
+      <button
+        type="button"
+        onClick={toggle}
+        aria-expanded={open}
+        aria-label={ariaLabel ?? (value ? `${placeholder}: ${value.replace("T", " ")}` : placeholder)}
+        className={`flex w-full items-center gap-2 rounded-lg border border-edge px-2 py-1.5 text-left text-sm hover:border-zinc-600 ${
+          value ? "text-zinc-100" : "text-zinc-500"
+        } ${open ? "border-emerald-500/60" : ""}`}
+      >
+        <CalendarDays className="h-4 w-4 shrink-0 text-zinc-400" aria-hidden />
+        {selected
+          ? format(selected, "EEE d MMM yyyy") + (time ? ` · ${time}` : "")
+          : placeholder}
+      </button>
       {open && (
         <div
           data-picker-open
@@ -197,6 +190,21 @@ export function DateTimePicker({
               />
             </div>
           </div>
+          {allowClear && value && (
+            <div className="mt-2 border-t border-edge-soft pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  onChange(null);
+                  setPos(undefined);
+                }}
+                aria-label="Clear date"
+                className="w-full rounded-lg px-2 py-1 text-center text-xs font-medium text-zinc-500 hover:bg-white/5 hover:text-red-300"
+              >
+                Clear date
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>
