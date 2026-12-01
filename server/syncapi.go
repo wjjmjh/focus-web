@@ -649,6 +649,9 @@ func validateRecordShape(table string, obj map[string]any) string {
 		if name, _ := obj["name"].(string); name == "" || len(name) > 200 {
 			return "tag name invalid"
 		}
+		if c, present := obj["color"]; present && !isString(c, 32) {
+			return "tag color invalid"
+		}
 		if !isISODate(obj["createdAt"]) {
 			return "tag date invalid"
 		}

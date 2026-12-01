@@ -1,22 +1,17 @@
 import { useLiveQuery } from "dexie-react-hooks";
 import { useState } from "react";
 import { db } from "../../db/database";
-import { createTag } from "../../services/tagService";
+import { createTag, updateTag } from "../../services/tagService";
 import { setTaskTags } from "../../services/taskService";
+import { ColorDot } from "../../shared/components/FilterMenu";
 import { TagChip } from "../../shared/components/TagChip";
+import { TagColorMenu } from "../../shared/components/TagColorMenu";
+import { defaultTagColor } from "../../shared/tagPalette";
 import type { Tag, Task } from "../../shared/types";
 import { reportError } from "../../store/uiStore";
 
-const TAG_COLORS = ["#4f46e5", "#0891b2", "#059669", "#d97706", "#dc2626", "#9333ea"];
-
 /** How many suggestions to show — everything else is reachable by typing. */
 const SUGGESTION_LIMIT = 8;
-
-function colorFor(name: string): string {
-  let hash = 0;
-  for (const ch of name) hash = (hash * 31 + ch.charCodeAt(0)) | 0;
-  return TAG_COLORS[Math.abs(hash) % TAG_COLORS.length];
-}
 
 /**
  * Controlled tag editor: renders the current tags as chips plus a search /
@@ -35,6 +30,8 @@ export function TagListEditor({
 }) {
   const [input, setInput] = useState("");
   const query = input.trim();
+  /** Which tag's color swatches are open, and the chip rect anchoring them. */
+  const [colorMenu, setColorMenu] = useState<{ tagId: string; anchor: DOMRect }>();
 
   const tags = useLiveQuery(
     async () => (await db.tags.bulkGet(tagIds)).filter((t): t is Tag => t !== undefined),
@@ -80,7 +77,7 @@ export function TagListEditor({
       // The reactive `exact` lookup may not have resolved yet when Enter is
       // pressed — re-check directly so an existing tag is never duplicated.
       const existing = await db.tags.where("name").equalsIgnoreCase(name).first();
-      const tag = existing ?? (await createTag(name, colorFor(name)));
+      const tag = existing ?? (await createTag(name, defaultTagColor(name)));
       if (!tagIds.includes(tag.id)) onChange([...tagIds, tag.id]);
     } catch (err) {
       setInput(name);
@@ -95,10 +92,24 @@ export function TagListEditor({
           <TagChip
             key={t.id}
             tag={t}
+            onPick={(anchor) => setColorMenu({ tagId: t.id, anchor })}
             onRemove={() => onChange(tagIds.filter((id) => id !== t.id))}
           />
         ))}
       </div>
+      {colorMenu && (
+        <TagColorMenu
+          anchor={colorMenu.anchor}
+          value={(tags ?? []).find((t) => t.id === colorMenu.tagId)?.color}
+          onPick={(color) => {
+            void updateTag(colorMenu.tagId, { color }).catch((err) =>
+              reportError(err, "The tag color could not be saved."),
+            );
+            setColorMenu(undefined);
+          }}
+          onClose={() => setColorMenu(undefined)}
+        />
+      )}
       <input
         value={input}
         onChange={(e) => setInput(e.target.value)}
@@ -123,9 +134,10 @@ export function TagListEditor({
               key={t.id}
               type="button"
               onClick={() => add(t.id)}
-              className="block w-full rounded px-2 py-1 text-left text-sm hover:bg-white/5"
+              className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-sm hover:bg-white/5"
             >
-              {t.name}
+              <ColorDot color={t.color} />
+              <span className="truncate">{t.name}</span>
             </button>
           ))}
           {!exact && query && (

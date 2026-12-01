@@ -59,7 +59,15 @@ const rowSchemas: Record<string, z.ZodType> = {
       ...meta,
     })
     .loose(),
-  tags: z.object({ id: z.string().min(1), name: z.string(), createdAt: iso, ...meta }).loose(),
+  tags: z
+    .object({
+      id: z.string().min(1),
+      name: z.string(),
+      color: z.string().optional(),
+      createdAt: iso,
+      ...meta,
+    })
+    .loose(),
   focusSessions: z
     .object({
       id: z.string().min(1),

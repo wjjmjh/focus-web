@@ -133,6 +133,15 @@ code=$(pushcode $A $GA "[{\"table\":\"tasks\",\"op\":\"put\",\"key\":\"$RT\",\"d
 [ "$code" = 400 ] || fail "recurrence: invalid freq accepted ($code)"
 push $A $GA "[{\"table\":\"tasks\",\"op\":\"delete\",\"key\":\"$RT\"}]" >/dev/null
 
+# Tag color: a chosen color survives the round trip; an oversize one is rejected
+TGC=aaaaaaa4-4444-4444-8444-444444444444
+R=$(push $A $GA "[{\"table\":\"tags\",\"op\":\"put\",\"key\":\"$TGC\",\"data\":{\"id\":\"$TGC\",\"name\":\"favcolor\",\"color\":\"#0f1e2d\",\"createdAt\":\"$NOW\"},\"baseVersion\":0}]")
+echo "$R" | grep -q '"conflicts":\[\]' || fail "tag color: valid color conflicted: $R"
+curl -s -b $A $B/api/sync/snapshot | grep -q '"color":"#0f1e2d"' || fail "tag color: color lost in snapshot"
+code=$(pushcode $A $GA "[{\"table\":\"tags\",\"op\":\"put\",\"key\":\"$TGC\",\"data\":{\"id\":\"$TGC\",\"name\":\"favcolor\",\"color\":\"#123456789012345678901234567890123\",\"createdAt\":\"$NOW\"},\"baseVersion\":1}]")
+[ "$code" = 400 ] || fail "tag color: oversize color accepted ($code)"
+push $A $GA "[{\"table\":\"tags\",\"op\":\"delete\",\"key\":\"$TGC\"}]" >/dev/null
+
 # R07 + F06 + T03: restore with attachments; cleanup cancelled; idempotent
 printf 'keepme' | curl -s -o /dev/null -b $A -X PUT -H 'Content-Type: text/plain' --data-binary @- $B/api/files/acc-keep
 KT=aaaaaaa1-1111-4111-8111-111111111111; KA=aaaaaaa2-2222-4222-8222-222222222222
