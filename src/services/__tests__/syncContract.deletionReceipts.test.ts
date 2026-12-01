@@ -1,7 +1,7 @@
 /**
  * Round-7 review probes (UPDATE-TECHNICAL-REVIEW-ROUND-7 X01/X02), adopted
  * as permanent regressions. On the reviewed implementation both failed:
- *  - X01: a creation that has been SENT is not "certainly unsent" — when a
+ *  - X01: a creation that has been SENT is not "certainly unsent" - when a
  *    snapshot omits its row, absence is recorded so the eventual receipt
  *    cannot re-install it (self-healing via delta if the create in fact
  *    applied fresh after the snapshot).
@@ -21,7 +21,7 @@ import { applyRemoteChanges, saveCursor, saveGeneration, replaceLocalFromSnapsho
 /**
  * Systematic delayed-delivery orderings (round-5 feedback): the variable is
  * EVENT ORDER, not whether each operation succeeds in isolation. These
- * complement the adopted probe suites (rounds 3–5) which cover: lost merge
+ * complement the adopted probe suites (rounds 3-5) which cover: lost merge
  * + later edit, lost merge + deletion, lost merge + newer update, stale
  * snapshot after adoption, and cross-tab generation adoption.
  */

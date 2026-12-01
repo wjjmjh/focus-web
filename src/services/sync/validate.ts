@@ -40,6 +40,7 @@ const rowSchemas: Record<string, z.ZodType> = {
       title: z.string(),
       status: z.enum(["backlog", "ready", "focus", "done"]),
       priority: z.enum(["none", "low", "medium", "high", "critical"]),
+      difficulty: z.enum(["easy", "medium", "hard", "brutal", "boss"]).optional(),
       tagIds: z.array(z.string()),
       dueDate: z
         .string()

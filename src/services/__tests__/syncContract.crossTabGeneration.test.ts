@@ -6,7 +6,7 @@
  *    adopted a restore syncs under the new generation instead of sticking
  *    unsendably to a stale per-tab value.
  *  - U02: an operation receipt proves what the operation did, not that its
- *    row is still current — a replayed historical merge must not resurrect
+ *    row is still current - a replayed historical merge must not resurrect
  *    a deletion (or regress a version) that catch-up already consumed.
  */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";

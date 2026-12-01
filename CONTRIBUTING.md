@@ -30,7 +30,7 @@ SCALE=1 npx playwright test e2e/scale.spec.ts   # perf budgets, before releases
 2. Bump the version in `package.json`, `desktop/package.json`, and
    `APP_VERSION` in `src/services/backupService.ts` (keep them equal).
 3. `docker compose up -d --build` on the host; verify `/api/health`.
-4. `cd desktop && npm run package` — artifacts + SHA256SUMS in
+4. `cd desktop && npm run package` - artifacts + SHA256SUMS in
    `desktop/release/`; install the AppImage.
 5. Export a workspace backup and run the restore drill from
    `docs/OPERATIONS.md` after schema-affecting releases.

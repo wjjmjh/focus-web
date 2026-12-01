@@ -1,4 +1,4 @@
-/** Keeps Tab inside `root` — the WAI-ARIA modal dialog pattern (U03). */
+/** Keeps Tab inside `root` - the WAI-ARIA modal dialog pattern (U03). */
 const FOCUSABLE =
   'a[href], button:not([disabled]), textarea, input, select, [tabindex]:not([tabindex="-1"])';
 

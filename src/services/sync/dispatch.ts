@@ -19,15 +19,15 @@ import {
 } from "./types";
 
 /**
- * Push dispatch (F03/C02/R01–R03): drains the shared IndexedDB queue to the
+ * Push dispatch (F03/C02/R01-R03): drains the shared IndexedDB queue to the
  * server. A Web Lock elects one flusher across tabs. Each push is FROZEN
  * verbatim before it is sent (R01): a retry after a lost response resends
- * the exact same bytes and operation ids — never a recompacted payload —
+ * the exact same bytes and operation ids - never a recompacted payload -
  * because the server may already have recorded those ids. Compaction only
  * ever touches rows that have never been sent, and preserves each row's
  * original position so a parent's creation stays ahead of its children
- * (R02). Acknowledgement processing — queue deletion, version adoption,
- * and rebasing still-pending edits onto merged rows — happens in one
+ * (R02). Acknowledgement processing - queue deletion, version adoption,
+ * and rebasing still-pending edits onto merged rows - happens in one
  * IndexedDB transaction (R03).
  */
 
@@ -93,10 +93,10 @@ function groupAligned(rows: OutboxRow[], limit: number): OutboxRow[] {
 /**
  * Collapses repeated never-sent ops on the same row so a batch holds one op
  * per key. The compacted op keeps the EARLIEST position (a later parent
- * rename must not move the parent's creation behind its children — R02),
+ * rename must not move the parent's creation behind its children - R02),
  * the first op's base version (the row's server version did not change
  * between the local edits merged here), and the first op's idempotency key
- * (safe precisely because none of these rows has ever been sent — R01).
+ * (safe precisely because none of these rows has ever been sent - R01).
  */
 function coalesceRows(rows: OutboxRow[]): { compact: Change[]; sources: number[][] } {
   const out: ({ change: Change; seqs: number[] } | null)[] = [];
@@ -151,7 +151,7 @@ async function nextInflight(userId: string): Promise<InflightRequest | undefined
   const existing = await db._inflight.get(userId);
   if (existing) return existing;
   // ONE generation read (from the shared transactional metadata) decides
-  // both eligibility and the request's fence — no second read after an
+  // both eligibility and the request's fence - no second read after an
   // await can disagree with the first (U01).
   const currentGeneration = await getGeneration(userId);
   const rows = (await db._outbox.where("userId").equals(userId).sortBy("seq")).filter(
@@ -212,7 +212,7 @@ async function applyPushResult(userId: string, request: InflightRequest, result:
       // A receipt records what the OPERATION did; a shadow records the
       // newest authoritative row catch-up had to defer while this very
       // operation was pending (V01). When the shadow is newer, IT is the
-      // truth the replica (and any still-pending rebase) must converge to —
+      // truth the replica (and any still-pending rebase) must converge to -
       // the cursor has already passed it, no delta will bring it again.
       const shadowFor = async (table: string, key: string) =>
         db._shadow.get(`${userId}|${table}|${key}`);
@@ -221,8 +221,8 @@ async function applyPushResult(userId: string, request: InflightRequest, result:
 
       for (const row of result.applied) {
         // Delete acknowledgements first (X02): the frozen request tells us
-        // what the operation WAS. A successful deletion means tombstone —
-        // the server never accepts a put after it — so an older retained
+        // what the operation WAS. A successful deletion means tombstone -
+        // the server never accepts a put after it - so an older retained
         // live-row shadow is obsolete, whatever its version number; the
         // two must never be compared as if both were put versions.
         const sentDelete = request.changes.find(
@@ -236,7 +236,7 @@ async function applyPushResult(userId: string, request: InflightRequest, result:
         // The version this ack SHOULD carry is base+1 of the acked change.
         // A jump means the server state contains contributions this client
         // has not seen (e.g. a merge whose response was lost, T02): the
-        // acked version must NOT be adopted — neither into the stored row
+        // acked version must NOT be adopted - neither into the stored row
         // nor into pending bases. Pending edits then push with their stale
         // base, which the server field-merges (LWW) or conflicts (CAS)
         // into a correct converged outcome; a catch-up fetches the
@@ -255,7 +255,7 @@ async function applyPushResult(userId: string, request: InflightRequest, result:
           // Catch-up retained a row at least as new as this receipt while
           // the operation was pending: the shadow is current server truth.
           // ">=" matters for a retried creation whose fresh row catch-up
-          // already consumed at the SAME version (Y01) — the local row is
+          // already consumed at the SAME version (Y01) - the local row is
           // absent and only the shadow can restore it. Apply it (unless
           // yet-later local intent exists, which then rebases onto it) and
           // never let the ack finalize the replica behind it (V01).
@@ -285,7 +285,7 @@ async function applyPushResult(userId: string, request: InflightRequest, result:
         await clearShadow(row.table, row.key);
         if (!sentPut || row.version === (sentPut.baseVersion ?? 0) + 1) {
           // Delete acks, or a put whose version is exactly base+1: nothing
-          // was missed — adopt, but never regress a row that catch-up has
+          // was missed - adopt, but never regress a row that catch-up has
           // already moved past this acknowledgement (U02).
           const existing = (await db.table(row.table).get(row.key)) as
             | { _v?: number }
@@ -300,7 +300,7 @@ async function applyPushResult(userId: string, request: InflightRequest, result:
       }
       for (const row of result.merged ?? []) {
         observeRowClocks(row.data);
-        // An operation receipt proves what the operation DID — not that its
+        // An operation receipt proves what the operation DID - not that its
         // row is still current (U02). Catch-up may already have consumed a
         // newer deletion (row absent) or a newer version (higher _v);
         // applying the historical row would resurrect or regress it, and
@@ -390,7 +390,7 @@ export async function flush(): Promise<FlushOutcome> {
         }
         if (res.status === 400) {
           // The server rejected the payload outright. Retrying identical
-          // bytes can never succeed — quarantine instead of wedging the
+          // bytes can never succeed - quarantine instead of wedging the
           // queue forever, and surface it (never silent loss).
           await quarantineRows(request.seqs);
           await db._inflight.delete(userId);

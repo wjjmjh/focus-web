@@ -10,7 +10,7 @@ import { defaultTagColor } from "../../shared/tagPalette";
 import type { Tag, Task } from "../../shared/types";
 import { reportError } from "../../store/uiStore";
 
-/** How many suggestions to show — everything else is reachable by typing. */
+/** How many suggestions to show - everything else is reachable by typing. */
 const SUGGESTION_LIMIT = 8;
 
 /**
@@ -75,7 +75,7 @@ export function TagListEditor({
     setInput("");
     try {
       // The reactive `exact` lookup may not have resolved yet when Enter is
-      // pressed — re-check directly so an existing tag is never duplicated.
+      // pressed - re-check directly so an existing tag is never duplicated.
       const existing = await db.tags.where("name").equalsIgnoreCase(name).first();
       const tag = existing ?? (await createTag(name, defaultTagColor(name)));
       if (!tagIds.includes(tag.id)) onChange([...tagIds, tag.id]);

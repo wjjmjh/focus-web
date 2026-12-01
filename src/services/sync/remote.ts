@@ -18,14 +18,14 @@ import { SYNCED, SYNCED_TABLES, type Delta, type RemoteChange, type Snapshot } f
 /**
  * Remote application (F04/F05): everything the server sends is applied in
  * one marked, atomic transaction, strictly serialized through a single
- * catch-up chain — a remote apply can never interleave with another, and a
+ * catch-up chain - a remote apply can never interleave with another, and a
  * local edit during an apply is recorded normally because origin is marked
  * per transaction, not by a global flag.
  *
  * SSE is treated as an invalidation signal: every event, reconnect, and a
  * periodic reconciliation timer all funnel into the same serialized
  * "pull changes since cursor" path. Rows with still-queued local intent are
- * never clobbered by remote data — the queued push will merge server-side.
+ * never clobbered by remote data - the queued push will merge server-side.
  */
 
 const LAST_USER_KEY = "focus:last-user";
@@ -65,7 +65,7 @@ export function saveCursor(userId: string, cursor: number): void {
 /**
  * Mirror-only (AA01): copies the CURRENT committed boundary into
  * localStorage for the synchronous fallback readers. It never writes
- * `_meta` — by the time a pull's completion code runs, another tab's
+ * `_meta` - by the time a pull's completion code runs, another tab's
  * transaction may already have advanced the shared boundary, and
  * re-publishing this pull's own response cursor would move it backwards.
  */
@@ -113,7 +113,7 @@ export function saveGeneration(userId: string, generation: number): void {
 /**
  * Ratchets the HLC past every clock riding in a remote row (`_f` field
  * clocks, OR-Set tag clocks), so this device's next edit outranks
- * everything it has seen — the causality half of clock-skew safety.
+ * everything it has seen - the causality half of clock-skew safety.
  */
 export function observeRowClocks(row: unknown): void {
   if (typeof row !== "object" || row === null) return;
@@ -136,7 +136,7 @@ export function observeRowClocks(row: unknown): void {
  * it would leave the row resurrected locally forever once the pending put
  * conflicts. Pending state is read INSIDE the transaction so no local
  * write can slip between the decision and the application.
- * Returns whether any malformed row had to be skipped — the caller then
+ * Returns whether any malformed row had to be skipped - the caller then
  * falls back to a full snapshot so the cursor never checkpoints past a
  * hole in the replica (R11).
  */
@@ -152,7 +152,7 @@ export async function applyRemoteChanges(
 ): Promise<boolean> {
   const userId = getActiveUserId();
   // The whole body is validated BEFORE anything is applied (AB01). A delta
-  // is atomic — rows and boundary commit together or not at all (Z01) — so
+  // is atomic - rows and boundary commit together or not at all (Z01) - so
   // one malformed row means NEITHER commits: the cursor keeps pointing
   // before the hole, which makes the snapshot fallback durably required.
   // Even if that fallback fails and the client reloads, the next catch-up
@@ -173,7 +173,7 @@ export async function applyRemoteChanges(
       if (boundary) {
         // Cross-tab ordering (Z01), decided inside the same transaction
         // that would apply the rows: a delta whose end cursor is not
-        // beyond the shared committed cursor is old news — another tab
+        // beyond the shared committed cursor is old news - another tab
         // already applied this state or newer. Applying it would move the
         // replica backwards; publishing its cursor would move the
         // boundary backwards. Both are rejected together, so replica and
@@ -200,7 +200,7 @@ export async function applyRemoteChanges(
         if (c.op === "put" && c.data !== undefined) {
           if (c.key !== undefined && pending.has(`${c.table}|${c.key}`)) {
             // Local intent wins the DISPLAY, but this row is authoritative
-            // server state the cursor is about to pass — retain it as a
+            // server state the cursor is about to pass - retain it as a
             // shadow so acknowledgement can reconcile against it instead
             // of finalizing behind it (V01). Its clocks are observed like
             // any applied row: the next local edit must outrank it.
@@ -222,7 +222,7 @@ export async function applyRemoteChanges(
           }
           observeRowClocks(c.data);
           // Version-monotonic application: a fresher overlapping delta may
-          // re-deliver rows another tab already applied — re-putting an
+          // re-deliver rows another tab already applied - re-putting an
           // equal version is wasteful and an OLDER one would regress the
           // row (Z01). Bodies are seq-ordered, so a later delete in the
           // same body still lands after this put.
@@ -257,13 +257,13 @@ export async function applyRemoteChanges(
 /**
  * Full replace from a snapshot, then overlay still-queued local work so an
  * unlucky boot (push failed, snapshot pulled) never *visually* discards
- * committed edits — they remain both visible and queued (C03).
+ * committed edits - they remain both visible and queued (C03).
  *
  * A generation change is ONE transition inside this single transaction
  * (U01): quarantine of foreign-generation work, replica replacement,
  * pending overlay, and generation publication commit together. A local
  * write therefore lands either entirely before it (stamped old, and
- * quarantined here) or entirely after (stamped new from `_meta`) — there is
+ * quarantined here) or entirely after (stamped new from `_meta`) - there is
  * no in-between window. Returns how many rows were quarantined.
  */
 export interface SnapshotApplication {
@@ -294,7 +294,7 @@ export async function replaceLocalFromSnapshot(
         const current = await getGeneration(userId);
         // Generations only ever increase (protocol contract): a response
         // from BEFORE a restore arriving after another tab adopted the
-        // replacement must be rejected inside this same transaction —
+        // replacement must be rejected inside this same transaction -
         // applying it would roll back `_meta`, resurrect the old replica,
         // and quarantine perfectly valid new work (V02).
         if (incomingGeneration < current) {
@@ -302,7 +302,7 @@ export async function replaceLocalFromSnapshot(
           return;
         }
         // Within one generation, the cursor orders snapshots: an older
-        // response must not replace a newer replica (V02/Z01) — checked
+        // response must not replace a newer replica (V02/Z01) - checked
         // against the SHARED committed boundary, not a per-tab mirror.
         if (incomingGeneration === current && snapshot.cursor < (await getSharedCursor(userId))) {
           applied = false;
@@ -328,14 +328,14 @@ export async function replaceLocalFromSnapshot(
         await db._meta.put({ key: cursorMetaKey(userId), value: snapshot.cursor });
       }
       // The snapshot IS authoritative current state: it supersedes every
-      // retained shadow — but rows it carries that pending local work is
+      // retained shadow - but rows it carries that pending local work is
       // about to overlay must be RETAINED as fresh shadows, or a later
       // historical acknowledgement would finalize the replica behind state
       // this very snapshot delivered (W01). Snapshot and delta application
       // share one invariant: advancing the cursor never discards
       // authoritative information acknowledgement still needs.
       await db._shadow.where("key").startsWith(`${userId}|`).delete();
-      // Read inside the transaction; quarantined rows are NOT overlaid —
+      // Read inside the transaction; quarantined rows are NOT overlaid -
       // they belong to a replaced workspace (R06).
       const pendingRows = await pendingRowsFor(userId);
       // Rows carried by the frozen in-flight request have been SENT at
@@ -385,7 +385,7 @@ export async function replaceLocalFromSnapshot(
           } else if (sentSeqs.has(r.seq ?? -1)) {
             // A SENT creation absent from the snapshot (X01): "absent at
             // this snapshot's boundary" is an OBSERVATION, not a tombstone
-            // (Y01) — the creation may commit on retry AFTER this cursor.
+            // (Y01) - the creation may commit on retry AFTER this cursor.
             // Version 0 lets any later authoritative row supersede it
             // through ordinary shadow retention; if nothing ever does, the
             // acknowledgement resolves toward absence (the self-healing
@@ -428,13 +428,13 @@ async function pullSnapshot(): Promise<void> {
   const snapshot = (await res.json()) as SnapshotResponse;
   const outcome = await replaceLocalFromSnapshot(snapshot, requestedFor);
   if (!outcome.applied) {
-    // Superseded response: publish NOTHING — neither cursor nor mirror (V02).
+    // Superseded response: publish NOTHING - neither cursor nor mirror (V02).
     return;
   }
   if (outcome.quarantined > 0) onGenerationQuarantine?.(outcome.quarantined);
   // Mirror only (AA01): the transactional publish already happened inside
   // replaceLocalFromSnapshot, and a delta queued behind that transaction
-  // may have advanced the shared boundary since — writing THIS response's
+  // may have advanced the shared boundary since - writing THIS response's
   // cursor into `_meta` here would roll the boundary back and let an
   // intermediate stale snapshot slip past the monotonicity guard.
   await mirrorSyncProgress(requestedFor);
@@ -475,7 +475,7 @@ async function pullLatest(): Promise<void> {
   }
   const delta = (await res.json()) as DeltaResponse;
   // A generation bump means the workspace was replaced server-side
-  // (restore): deltas cannot describe that — take the full snapshot. The
+  // (restore): deltas cannot describe that - take the full snapshot. The
   // comparison is against the SHARED transactional value, so a tab whose
   // metadata is already current (another tab adopted) skips gracefully,
   // and one that is behind adopts here (U01).
@@ -521,7 +521,7 @@ export function scheduleCatchUp(): Promise<void> {
 }
 
 /**
- * A snapshot re-pull, serialized through the same chain — used after CAS
+ * A snapshot re-pull, serialized through the same chain - used after CAS
  * conflicts (the dropped local write may hide remote state older than the
  * cursor, R04) and after a stale-generation quarantine (R06).
  */

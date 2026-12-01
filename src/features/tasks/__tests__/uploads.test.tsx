@@ -12,7 +12,7 @@ import { useUploads } from "../uploads";
 /**
  * The pending row must track the upload by STABLE ID. Progress updates
  * clone the entry (immutable state), so any removal by object reference
- * matches nothing once one progress event has fired — the exact bug where
+ * matches nothing once one progress event has fired - the exact bug where
  * a finished upload's row kept spinning at 100% forever.
  */
 
@@ -60,7 +60,7 @@ describe("useUploads", () => {
       result.current.addFiles(taskId, [new File(["x"], "receipt.pdf")], "file");
     });
     await storage.saved;
-    // One progress event jumping to 100% — a small file's real shape.
+    // One progress event jumping to 100% - a small file's real shape.
     act(() => storage.progress?.(1));
     expect(result.current.uploading).toHaveLength(1);
     expect(result.current.uploading[0].progress).toBe(1);

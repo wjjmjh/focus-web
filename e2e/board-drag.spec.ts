@@ -2,11 +2,11 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 
 /**
  * Real mouse drag with intermediate steps, like a human. Waits for the drag
- * overlay to appear and then fully tear down — Playwright can otherwise start
+ * overlay to appear and then fully tear down - Playwright can otherwise start
  * the next drag while dnd-kit is still finishing this one, which no human is
  * fast enough to do.
  */
-/** boundingBox once two consecutive reads agree — cards animate after drops. */
+/** boundingBox once two consecutive reads agree - cards animate after drops. */
 async function stableBox(locator: Locator) {
   let prev = await locator.boundingBox();
   for (let i = 0; i < 40; i++) {
@@ -33,7 +33,7 @@ function column(page: Page, name: string) {
   return page.getByRole("region", { name: `${name} column` });
 }
 
-/** The card title node inside a specific column — unambiguous drag handle. */
+/** The card title node inside a specific column - unambiguous drag handle. */
 function card(page: Page, columnName: string, title: string) {
   return column(page, columnName).locator("p").filter({ hasText: title }).first();
 }
@@ -123,7 +123,7 @@ test("several tasks can be focused at once, each with its own timer", async ({ p
   await addTask(page, "Ready", "Second focus");
   await drag(page, card(page, "Ready", "First focus"), column(page, "Focus"));
   await expect(column(page, "Focus").getByText("First focus")).toBeVisible();
-  // The card timer appears once the focus session is committed — the board is
+  // The card timer appears once the focus session is committed - the board is
   // settled and safe to drag again (a human can't re-grab faster than this).
   await expect(column(page, "Focus").getByTestId("live-focus-time")).toBeVisible();
 

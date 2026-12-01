@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { useUiStore } from "../store/uiStore";
 
 /**
- * Errors persist until dismissed — a message the user must act on cannot
+ * Errors persist until dismissed - a message the user must act on cannot
  * be allowed to vanish mid-read (U07). Action notices (e.g. "Task
  * archived · Undo") auto-hide after their undo window.
  */

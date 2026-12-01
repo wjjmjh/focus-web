@@ -156,7 +156,7 @@ export class AppErrorBoundary extends Component<{ children: ReactNode }, { faile
         <div className="w-full max-w-md rounded-xl border border-edge bg-card p-6 text-center">
           <h1 className="text-lg font-semibold text-zinc-100">Something went wrong</h1>
           <p className="mt-2 text-sm text-zinc-400">
-            The app hit an unexpected error. Your data is safe — reloading usually fixes it.
+            The app hit an unexpected error. Your data is safe - reloading usually fixes it.
           </p>
           <button
             type="button"

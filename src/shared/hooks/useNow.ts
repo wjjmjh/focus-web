@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { serverNow } from "../../services/clock";
 
 /**
- * A Date that refreshes every `intervalMs` — in-memory only, never
+ * A Date that refreshes every `intervalMs` - in-memory only, never
  * persisted. Server-corrected, so live timers agree across devices even
  * when their system clocks don't.
  */

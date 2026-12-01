@@ -24,7 +24,7 @@ export interface AttachmentStorage {
 /**
  * Direct URL of a stored object. Media elements and download links point
  * here so the browser streams (with Range requests for seeking) and caches
- * the bytes itself — nothing is pulled into JS memory as a Blob.
+ * the bytes itself - nothing is pulled into JS memory as a Blob.
  *
  * The account fragment makes the browser's HTTP cache account-scoped
  * (R08): responses are cached for a year, and without it a signed-in
@@ -59,7 +59,7 @@ class ApiStorage implements AttachmentStorage {
       // slow huge uploads): while bytes flow every progress event re-arms
       // it, and once the body is fully handed over the server gets a fixed
       // window to answer. 100% progress only means "handed to the network
-      // stack" — without this, a request lost between browser and server
+      // stack" - without this, a request lost between browser and server
       // (dead keep-alive, dropped proxy connection) spins forever.
       let watchdog: ReturnType<typeof setTimeout> | undefined;
       let watchdogError: string | undefined;
@@ -171,8 +171,8 @@ export function isMediaType(mimeType: string | undefined): boolean {
 }
 
 /**
- * Media (gallery) vs. file (list): an explicit `kind` — chosen by which
- * section the user added it to — wins; otherwise images and videos are media.
+ * Media (gallery) vs. file (list): an explicit `kind` - chosen by which
+ * section the user added it to - wins; otherwise images and videos are media.
  */
 export function isMediaAttachment(a: { mimeType: string; kind?: AttachmentKind }): boolean {
   return a.kind ? a.kind === "media" : isMediaType(a.mimeType);
@@ -180,7 +180,7 @@ export function isMediaAttachment(a: { mimeType: string; kind?: AttachmentKind }
 
 /**
  * Thumbnails render one at a time (bounded decode memory) and strictly
- * after the upload completes — a slow preview never delays the visible
+ * after the upload completes - a slow preview never delays the visible
  * attachment (D07).
  */
 let thumbnailChain: Promise<void> = Promise.resolve();
@@ -246,7 +246,7 @@ export async function deleteAttachment(attachmentId: string): Promise<void> {
   const attachment = await db.attachments.get(attachmentId);
   if (!attachment) return;
   // Only the record is deleted here. When the tombstone syncs, the server
-  // queues the object bytes for deferred cleanup with a 24h grace period —
+  // queues the object bytes for deferred cleanup with a 24h grace period -
   // an idempotent, retryable path with no client-side partial-failure
   // window (D01).
   await db.attachments.delete(attachmentId);

@@ -40,7 +40,7 @@ describe("startup consistency check", () => {
     expect(await openSessions()).toHaveLength(1);
   });
 
-  it("leaves several focused tasks alone — multi-focus is valid", async () => {
+  it("leaves several focused tasks alone - multi-focus is valid", async () => {
     const project = await seedProject();
     const a = await seedTask(project.id, "A", "ready");
     const b = await seedTask(project.id, "B", "ready");

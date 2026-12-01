@@ -8,7 +8,7 @@ import { PendingWorkDialog } from "./PendingWorkDialog";
 /**
  * Sync state, quiet by default (U01): a healthy sync engine is not news,
  * so when everything is confirmed by the server the sidebar shows nothing.
- * The chip appears only for conditions that deserve attention — work set
+ * The chip appears only for conditions that deserve attention - work set
  * aside by a restore (immediately), or a queue/offline condition that
  * PERSISTS past a short grace period. An ordinary edit is acknowledged
  * faster than the grace, so normal typing never flashes status UI; the

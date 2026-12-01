@@ -78,7 +78,7 @@ func (s *server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		"INSERT INTO users (username, password_hash) VALUES ($1, $2) RETURNING id",
 		body.Username, string(hash)).Scan(&id)
 	if err != nil {
-		// Only a unique violation means "taken" — anything else is a real
+		// Only a unique violation means "taken" - anything else is a real
 		// failure and must not masquerade as one (A8).
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {

@@ -6,7 +6,7 @@ import { BoardPage } from "../features/board/BoardPage";
 
 // Secondary routes load on demand (P01): the boot-critical bundle carries
 // only the home and board surfaces. Budget: keep the main chunk under
-// Vite's 500 kB warning — treat a new warning as a regression.
+// Vite's 500 kB warning - treat a new warning as a regression.
 const ProjectFilesPage = lazy(() =>
   import("../features/projects/ProjectFilesPage").then((m) => ({ default: m.ProjectFilesPage })),
 );

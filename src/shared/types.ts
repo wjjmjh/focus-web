@@ -23,7 +23,7 @@ export interface Project {
   archivedAt?: string;
 }
 
-/** Add/remove clocks per tag id — the add-wins OR-Set backing `tagIds`. */
+/** Add/remove clocks per tag id - the add-wins OR-Set backing `tagIds`. */
 export type TagClocks = Record<string, { a: number; r?: number }>;
 
 /** One character of a task description's sequence CRDT. */
@@ -51,6 +51,13 @@ export interface TaskRecurrence {
   interval: number;
 }
 
+/**
+ * Task difficulty, told through the dino bestiary: each level is a pixel-art
+ * dinosaur ranked by how hard it is to defeat, and completing the task
+ * defeats it. Orthogonal to priority (importance vs. effort).
+ */
+export type Difficulty = "easy" | "medium" | "hard" | "brutal" | "boss";
+
 export interface Task {
   id: string;
   projectId: string;
@@ -60,6 +67,8 @@ export interface Task {
   descriptionCrdt?: TextCrdtElement[];
   status: TaskStatus;
   priority: Priority;
+  /** How tough a dino this task is; absent = no difficulty set. */
+  difficulty?: Difficulty;
   /**
    * Local wall-clock due value: date-only "2026-08-08" for all-day dues, or
    * "2026-08-08T14:30:05" when due at a specific time (second precision).
@@ -113,6 +122,7 @@ export type ActivityType =
   | "created"
   | "status_changed"
   | "priority_changed"
+  | "difficulty_changed"
   | "due_date_changed"
   | "tag_added"
   | "tag_removed"

@@ -1,5 +1,6 @@
 import { getSettings } from "../../services/settingsService";
 import { moveTask } from "../../services/taskService";
+import { DIFFICULTY_META } from "../../shared/difficulty";
 import type { TaskStatus } from "../../shared/types";
 import { reportError, useUiStore } from "../../store/uiStore";
 
@@ -34,7 +35,13 @@ export function requestMove(
       if (completed) {
         const settings = await getSettings();
         if (settings.celebrationsEnabled) {
-          useUiStore.getState().celebrate(task.priority);
+          useUiStore.getState().celebrate(task.priority, task.difficulty);
+          // Completing a dino task defeats its dino - say so.
+          if (task.difficulty) {
+            useUiStore.getState().showNotice({
+              message: `${DIFFICULTY_META[task.difficulty].name} defeated!`,
+            });
+          }
         }
       }
       return true;

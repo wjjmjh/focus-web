@@ -116,7 +116,7 @@ describe("computeWeeklyInsights", () => {
         new Date(2026, 7, 5, 9, 0).toISOString(),
         new Date(2026, 7, 5, 10, 0).toISOString(),
       ),
-      // Last week — must not count.
+      // Last week - must not count.
       session(
         "s3",
         "t-high",

@@ -19,7 +19,7 @@ describe("fractional string ordering", () => {
   it("inserts between any two neighbours without ever needing a renumber", () => {
     const orders = [orderForAppend([])];
     orders.push(orderForAppend(orders));
-    // Repeatedly insert into the middle — the classic renumber trigger.
+    // Repeatedly insert into the middle - the classic renumber trigger.
     for (let i = 0; i < 100; i++) {
       const index = 1;
       const next = orderForInsert(orders, index);

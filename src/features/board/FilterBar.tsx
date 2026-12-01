@@ -12,7 +12,7 @@ import {
   MenuRow,
 } from "../../shared/components/FilterMenu";
 
-/** Tag rows rendered in the menu — the rest is reachable via the search box. */
+/** Tag rows rendered in the menu - the rest is reachable via the search box. */
 const TAG_MENU_LIMIT = 25;
 
 
@@ -30,9 +30,9 @@ const DUE_LABELS: Record<Exclude<DueFilter, "all">, string> = {
 interface FilterBarProps {
   filters: BoardFilters;
   onChange: (filters: BoardFilters) => void;
-  /** Tags on offer in the menu — scoped by the caller (e.g. one project's). */
+  /** Tags on offer in the menu - scoped by the caller (e.g. one project's). */
   tags: Tag[];
-  /** Hide the due-date section — "overdue"/"due today" are relative to now
+  /** Hide the due-date section - "overdue"/"due today" are relative to now
    * and mean nothing for lists of finished work (e.g. the archive). */
   showDue?: boolean;
 }
@@ -170,7 +170,7 @@ export function TagFilterSection({
       )}
       {truncated && (
         <p className="px-3 pt-1 text-xs text-zinc-600">
-          Showing {shown} of {tags.length} — type to narrow
+          Showing {shown} of {tags.length} - type to narrow
         </p>
       )}
     </>

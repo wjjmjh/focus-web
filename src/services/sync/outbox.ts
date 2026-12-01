@@ -25,7 +25,7 @@ export function syncDisabled(): boolean {
 
 /**
  * The account all newly recorded work belongs to. "" until boot identifies
- * the user; ""-rows are never pushed (they only occur in tests — the app
+ * the user; ""-rows are never pushed (they only occur in tests - the app
  * gates rendering, and therefore mutations, behind boot).
  */
 let activeUserId = "";
@@ -40,7 +40,7 @@ export function getActiveUserId(): string {
  * Generation access (T01/U01): the value lives in the shared `_meta` table,
  * transactional with the replica it describes and visible to every tab the
  * moment a transition commits. localStorage only mirrors it as a fallback
- * for pre-upgrade state; there is deliberately NO per-tab module copy — a
+ * for pre-upgrade state; there is deliberately NO per-tab module copy - a
  * per-window variable is exactly what let one tab keep stamping under an
  * obsolete generation (U01).
  */
@@ -196,7 +196,7 @@ function changesFor(table: string, keyPath: string, req: DBCoreMutateRequest): C
     }));
   }
   // deleteRange is expanded to per-key deletes before the write; reaching
-  // here means a range we failed to expand — record nothing rather than
+  // here means a range we failed to expand - record nothing rather than
   // risk over-deleting server-side.
   return [];
 }
@@ -215,7 +215,7 @@ function writeOutboxRows(
   failures?: { [index: number]: unknown },
 ): Promise<unknown> {
   // A bulk write can partially fail with the caller catching the error and
-  // committing the successful siblings — the failed rows never landed and
+  // committing the successful siblings - the failed rows never landed and
   // must not be queued.
   const succeeded =
     failures && Object.keys(failures).length > 0
@@ -304,7 +304,7 @@ export const outboxMiddleware: Middleware<DBCore> = {
             }
             // Range deletes (incl. table.clear()): resolve the affected
             // primary keys BEFORE deleting and record per-key deletes.
-            // Never map a range to a table-level clear — Dexie also uses
+            // Never map a range to a table-level clear - Dexie also uses
             // deleteRange for partial ranges, and a whole-table clear op
             // would wipe rows this client never touched.
             if (req.type === "deleteRange") {
@@ -377,7 +377,7 @@ export async function quarantineRows(seqs: number[]): Promise<void> {
     });
 }
 
-/** Keys (table|key) with still-queued local intent — remote data must not clobber them. */
+/** Keys (table|key) with still-queued local intent - remote data must not clobber them. */
 export async function pendingKeySet(userId: string): Promise<Set<string>> {
   const rows = await pendingRowsFor(userId);
   const keys = new Set<string>();
@@ -438,7 +438,7 @@ export async function migrateLegacyOutbox(userId: string): Promise<void> {
 
 /**
  * Boot-time adoption of pre-generation queue rows (T01/T04): their
- * workspace is the one this device last synced (the stored generation) —
+ * workspace is the one this device last synced (the stored generation) -
  * stamping them with it means a restore that happened while this device
  * was offline quarantines them at the next transition instead of letting
  * them slip through as "unknown".

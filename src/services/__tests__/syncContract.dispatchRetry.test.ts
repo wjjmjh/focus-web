@@ -1,5 +1,5 @@
 /**
- * Dispatch/retry contract (review round 2, findings R01–R05), adopted
+ * Dispatch/retry contract (review round 2, findings R01-R05), adopted
  * verbatim as permanent regressions. On the reviewed
  * implementation all five failed; the fixes must keep them green:
  *  - settings retain the acknowledged _v across replacement writes (R05)

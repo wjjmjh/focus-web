@@ -3,7 +3,7 @@ import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 /**
  * Real-stack sync e2e: two browser contexts against a live API + Postgres +
  * object storage (scripts/sync-e2e.sh boots the stack). Covers convergence,
- * the offline queue, and the account boundary — the paths the local-only
+ * the offline queue, and the account boundary - the paths the local-only
  * drag suite deliberately cannot exercise.
  */
 
@@ -12,7 +12,7 @@ const user = () => `e2e-${Date.now().toString(36)}-${Math.floor(Math.random() * 
 async function gotoHome(page: Page) {
   // Sign-out reloads and SPA route changes can interrupt an in-flight
   // goto (net::ERR_ABORTED / "interrupted by another navigation"). The
-  // navigation itself is sound — retry until it lands.
+  // navigation itself is sound - retry until it lands.
   for (let attempt = 0; ; attempt++) {
     try {
       await page.waitForLoadState("load").catch(() => undefined);
@@ -180,11 +180,11 @@ test("two tabs of one account survive a restore: adoption + new work syncs (U01)
   expect(restored.ok).toBe(true);
 
   // Both tabs adopt the replacement via SSE-triggered catch-up: the old
-  // project disappears, the restored one appears — in tab B too.
+  // project disappears, the restored one appears - in tab B too.
   await expect(tabB.getByText("Replacement").first()).toBeVisible({ timeout: 20000 });
   await expect(tabB.getByText("Before Restore")).toHaveCount(0, { timeout: 20000 });
 
-  // Tab B's NEW work after adoption must sync under the new generation —
+  // Tab B's NEW work after adoption must sync under the new generation -
   // never stick as unsendable or get misclassified as pre-restore work.
   await tabB.getByRole("link", { name: /Replacement/ }).click();
   await addTask(tabB, "Backlog", "Post-restore work");

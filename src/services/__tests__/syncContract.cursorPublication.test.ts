@@ -13,7 +13,7 @@ import { applyRemoteChanges, saveCursor, saveGeneration, forceSnapshot, replaceL
  * verbatim as a permanent regression: progress is published ONLY inside
  * the transaction that applies the state it describes. Completion code
  * running after that transaction may mirror the committed boundary but
- * must never re-publish its own response cursor — a delta queued behind
+ * must never re-publish its own response cursor - a delta queued behind
  * the snapshot transaction may already have advanced the shared boundary.
  */
 

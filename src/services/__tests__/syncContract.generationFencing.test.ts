@@ -4,7 +4,7 @@
  *  - T01: catch-up must quarantine old-generation queued work at a restore
  *    transition, never relabel and send it under the new generation.
  *  - T02: a version-only replay ack (lost merge response) must not let a
- *    later local edit overwrite remotely merged fields — the client keeps
+ *    later local edit overwrite remotely merged fields - the client keeps
  *    the stale base so the server merges, instead of adopting a version
  *    jump it cannot account for.
  */

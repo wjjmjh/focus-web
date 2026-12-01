@@ -125,7 +125,7 @@ func mergeLWW(serverData, clientData json.RawMessage) (json.RawMessage, error) {
 	}
 
 	// Description: when both sides carry the CRDT, merge it element-wise
-	// and re-derive the visible string — concurrent text edits combine.
+	// and re-derive the visible string - concurrent text edits combine.
 	if sCrdt, ok := asCrdt(serverObj["descriptionCrdt"]); ok {
 		if cCrdt, ok := asCrdt(clientObj["descriptionCrdt"]); ok {
 			combined := mergeCrdt(sCrdt, cCrdt)
@@ -139,7 +139,7 @@ func mergeLWW(serverData, clientData json.RawMessage) (json.RawMessage, error) {
 		}
 	}
 
-	// Tags: when both sides carry OR-Set clocks, merge them element-wise —
+	// Tags: when both sides carry OR-Set clocks, merge them element-wise -
 	// concurrent tag adds/removes from different devices all survive.
 	if sTags, ok := asTagClocks(serverObj["tagClocks"]); ok {
 		if cTags, ok := asTagClocks(clientObj["tagClocks"]); ok {

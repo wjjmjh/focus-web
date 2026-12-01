@@ -1,8 +1,8 @@
 // Focus storage & sync server.
 //
-//   - accounts & cookie sessions (bcrypt) — every workspace is per-user
+//   - accounts & cookie sessions (bcrypt) - every workspace is per-user
 //   - app data     → Postgres "records" (system of record; versioned rows,
-//     tombstoned deletes, compare-and-set pushes — no silent clobbering)
+//     tombstoned deletes, compare-and-set pushes - no silent clobbering)
 //   - live updates → per-user SSE hub (/api/sync/events)
 //   - file bytes   → S3-compatible object storage (SeaweedFS), keys
 //     namespaced per user; or Postgres bytea with STORAGE_DRIVER=postgres
@@ -310,7 +310,7 @@ func (h *hub) broadcast(userID, fromClientID string, payload []byte) {
 		case ch <- payload:
 		default:
 			// Slow consumer: disconnect it so its EventSource reconnects
-			// and catches up from its cursor — silence would leave it
+			// and catches up from its cursor - silence would leave it
 			// unaware it missed anything (F05).
 			delete(h.conns[userID], ch)
 			close(ch)
@@ -326,7 +326,7 @@ type server struct {
 	hub     *hub
 	limiter *rateLimiter
 	// Optional per-file upload cap from MAX_FILE_SIZE ("500mb", "2gb").
-	// 0 means unlimited — the operator's default for this deployment.
+	// 0 means unlimited - the operator's default for this deployment.
 	maxFileSize int64
 }
 
@@ -433,7 +433,7 @@ func (s *server) readCredentials(w http.ResponseWriter, r *http.Request) (creden
 	return body, true
 }
 
-// newPasswordOK enforces the policy for NEW passwords only — existing
+// newPasswordOK enforces the policy for NEW passwords only - existing
 // accounts with shorter passwords can still sign in (S04). The upper bound
 // is bcrypt's 72-byte input limit, reported as validation instead of a 500.
 /* ---- restore (F06) ---- */
@@ -442,7 +442,7 @@ func (s *server) readCredentials(w http.ResponseWriter, r *http.Request) (creden
 // dataset. File objects are uploaded by the client BEFORE this call; the
 // request lists them and each must exist. On success the user's sync
 // generation is bumped, which forces every device to take a fresh
-// snapshot — deltas cannot describe a workspace swap. Old objects that the
+// snapshot - deltas cannot describe a workspace swap. Old objects that the
 // new workspace does not reference are queued for deferred cleanup.
 /* ---- health ---- */
 
@@ -461,7 +461,7 @@ func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	s.writeJSON(w, status, map[string]any{
 		"ok": storageOk, "storage": storageName, "sync": syncOk, "auth": true,
 		// Wire-protocol version (A5/T04): bumped to 3 when generation
-		// fencing became mandatory — protocol-2 clients (no fencing) are
+		// fencing became mandatory - protocol-2 clients (no fencing) are
 		// locked out by their own exact-match check, and their writes are
 		// refused by the generation_required guard regardless.
 		"protocol": 3,
@@ -524,7 +524,7 @@ func asCrdt(v any) ([]crdtElement, bool) {
 }
 
 // mergeCrdt is a state merge: union by position, tombstones win. This is
-// order-independent and idempotent — the CRDT property that makes
+// order-independent and idempotent - the CRDT property that makes
 // concurrent description edits combine instead of one side losing.
 func mergeCrdt(a, b []crdtElement) []crdtElement {
 	byP := map[string]crdtElement{}
@@ -674,7 +674,7 @@ func main() {
 
 	handler := withRequestLogging(withCSRFGuard(mux))
 
-	// Header/idle limits and graceful shutdown; no blanket write timeout —
+	// Header/idle limits and graceful shutdown; no blanket write timeout -
 	// SSE streams and large uploads/downloads are long-lived by design (O02).
 	httpSrv := &http.Server{
 		Addr:              fmt.Sprintf(":%s", port),
@@ -702,7 +702,7 @@ func main() {
 
 // withCSRFGuard rejects state-changing requests the browser itself labels
 // cross-site (S05). Sec-Fetch-Site is browser-controlled metadata; requests
-// without it (curl, the desktop shell) pass — SameSite=Lax cookies remain
+// without it (curl, the desktop shell) pass - SameSite=Lax cookies remain
 // the base layer.
 func (r *statusRecorder) WriteHeader(code int) {
 	r.status = code

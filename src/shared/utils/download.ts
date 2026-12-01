@@ -12,7 +12,7 @@ export function downloadBlob(blob: Blob, name: string): void {
 
 /**
  * Saves a stored attachment under its file name. The link points straight
- * at the file URL, so the browser streams it to disk — nothing is buffered
+ * at the file URL, so the browser streams it to disk - nothing is buffered
  * in page memory, whatever the size.
  */
 export function downloadAttachment(attachment: Attachment): Promise<void> {

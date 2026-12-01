@@ -145,7 +145,7 @@ export function BoardPage() {
   }, []);
 
   // Only the tags actually referenced by this board (plus any selected in the
-  // filter) are loaded — never the whole tag table.
+  // filter) are loaded - never the whole tag table.
   const usedTagKey = useMemo(() => {
     const ids = new Set<string>(filters.tagIds);
     for (const t of tasks ?? []) for (const id of t.tagIds) ids.add(id);
@@ -196,7 +196,7 @@ export function BoardPage() {
    * Optimistic column layout. During a drag, onDragOver re-slots ids across
    * columns so cards make room in real time; the database sync effect below
    * leaves it alone until the persisted data catches up. The ref mirrors the
-   * state synchronously — drag events can fire faster than React flushes, so
+   * state synchronously - drag events can fire faster than React flushes, so
    * handlers must never rely on the last rendered state.
    */
   const [columnIds, setColumnIds] = useState<ColumnIds>(EMPTY_COLUMNS);
@@ -290,7 +290,7 @@ export function BoardPage() {
     }
 
     const overId = String(over.id);
-    // Fast drags can end before any onDragOver flush — re-slot now so the
+    // Fast drags can end before any onDragOver flush - re-slot now so the
     // final layout reflects where the card was actually dropped.
     reslot(activeId, overId, active.rect.current.translated?.top, over.rect);
 
@@ -329,7 +329,7 @@ export function BoardPage() {
       : -1;
     const targetIndex = successorIndex >= 0 ? successorIndex : undefined;
 
-    // Nothing actually moved — skip the write.
+    // Nothing actually moved - skip the write.
     if (task.status === container) {
       const before = realColumn.map((t) => t.id);
       before.splice(targetIndex ?? realColumn.length, 0, activeId);
@@ -342,7 +342,7 @@ export function BoardPage() {
 
     void requestMove(activeId, container, targetIndex).then((moved) => {
       // A failed move must not leave the optimistic layout lying about
-      // where the card is — snap back to persisted reality (C10).
+      // where the card is - snap back to persisted reality (C10).
       if (!moved) applyLayout(layoutFromData());
     });
   };

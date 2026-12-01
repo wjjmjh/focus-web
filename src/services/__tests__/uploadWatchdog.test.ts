@@ -4,7 +4,7 @@ import { attachmentStorage, setAttachmentStorage, setCreateUploadXhr } from "../
 /**
  * Upload watchdog: 100% progress only means the body left the browser. A
  * request lost between browser and server (dead keep-alive, dropped proxy
- * connection) produces NO event at all — without a watchdog the pending
+ * connection) produces NO event at all - without a watchdog the pending
  * row spins forever. While bytes flow, progress re-arms the clock; once
  * the body is sent, the server gets a fixed window to answer; either
  * silence aborts with a visible, retryable error. A user cancel stays the
@@ -49,7 +49,7 @@ describe("upload watchdog", () => {
     const p = save();
     const settled = expect(p).rejects.toThrow(/did not respond/);
     xhr.upload.onprogress?.({ lengthComputable: true, loaded: 5, total: 5 });
-    xhr.upload.onload?.(); // body handed over — the 60s response window arms
+    xhr.upload.onload?.(); // body handed over - the 60s response window arms
     await vi.advanceTimersByTimeAsync(61_000);
     await settled;
     expect(xhr.aborted).toBe(true);

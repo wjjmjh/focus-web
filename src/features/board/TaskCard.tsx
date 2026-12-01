@@ -4,6 +4,8 @@ import { Archive, GripVertical, Pause, Paperclip, Play, Repeat, RotateCcw, Timer
 import { useState } from "react";
 import type { FocusSession, Tag, Task } from "../../shared/types";
 import { PriorityBadge } from "../../shared/components/PriorityBadge";
+import { DIFFICULTY_META } from "../../shared/difficulty";
+import { DinoSprite } from "../../shared/components/DinoSprite";
 import { ConfirmDialog } from "../../shared/components/Dialog";
 import { TagChip } from "../../shared/components/TagChip";
 import { useNow } from "../../shared/hooks/useNow";
@@ -83,7 +85,7 @@ export function TaskCardContent({
   // Re-evaluated every minute so "due today" flips at midnight without
   // needing another data change to re-render the card (C10).
   const dueNow = useNow(60_000);
-  // A completed task is never "overdue" — its date chip disappears with
+  // A completed task is never "overdue" - its date chip disappears with
   // completion. Without this, every finished recurring occurrence (which
   // always carries its slot date) turned the Done column red the next day.
   const due =
@@ -187,8 +189,30 @@ export function TaskCardContent({
         {task.title}
         {dragHandle && <span className="float-right ml-1" {...isolate}>{dragHandle}</span>}
       </p>
-      {(task.priority !== "none" || tags.length > 0) && (
+      {(task.difficulty || task.priority !== "none" || tags.length > 0) && (
         <div className="mt-2 flex flex-wrap items-center gap-1.5">
+          {task.difficulty && (
+            <span
+              role="img"
+              aria-label={
+                task.status === "done"
+                  ? `${DIFFICULTY_META[task.difficulty].name} defeated`
+                  : `Difficulty: ${DIFFICULTY_META[task.difficulty].name}`
+              }
+              title={
+                task.status === "done"
+                  ? `${DIFFICULTY_META[task.difficulty].name} defeated!`
+                  : `${DIFFICULTY_META[task.difficulty].name} - ${DIFFICULTY_META[task.difficulty].quip}`
+              }
+              className="inline-flex items-center"
+            >
+              <DinoSprite
+                difficulty={task.difficulty}
+                size={18}
+                defeated={task.status === "done"}
+              />
+            </span>
+          )}
           <PriorityBadge priority={task.priority} />
           {tags.map((t) => (
             <TagChip key={t.id} tag={t} />
@@ -203,13 +227,13 @@ export function TaskCardContent({
           {(task.recurrence || task.recurringSourceId) && (
             // Visual grammar: the template (the source of the series) gets
             // an emerald repeat mark; an auto-created occurrence a neutral
-            // one. Cards stay quiet — the explicit wording lives in the
+            // one. Cards stay quiet - the explicit wording lives in the
             // panel, where there is room for it.
             <span
               title={
                 task.recurrence
-                  ? `${recurrenceLabel(task.recurrence)} — this task creates the copies`
-                  : "Auto-created by a repeating task — open to manage it"
+                  ? `${recurrenceLabel(task.recurrence)} - this task creates the copies`
+                  : "Auto-created by a repeating task - open to manage it"
               }
               className="inline-flex items-center"
             >

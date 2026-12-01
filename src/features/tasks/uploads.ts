@@ -22,7 +22,7 @@ export interface PendingUpload {
  * Every lookup goes by `id`, never by object reference: each progress
  * update replaces the entry with a clone (immutable state), so a
  * reference captured at enqueue time matches nothing once the first
- * progress event has fired — removal by reference left the row spinning
+ * progress event has fired - removal by reference left the row spinning
  * on screen forever after a successful upload.
  */
 export function useUploads() {

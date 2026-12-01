@@ -18,7 +18,7 @@ interface Viewing {
 /**
  * Live image/video gallery for a task: media picked or dropped here uploads
  * immediately (the panel owns the in-flight list) and removing deletes
- * right away. The section is its own drop zone — files dropped on it become
+ * right away. The section is its own drop zone - files dropped on it become
  * media, distinct from the Attachments zone below it.
  */
 export function MediaSection({

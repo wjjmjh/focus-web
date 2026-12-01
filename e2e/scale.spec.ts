@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 
 /**
  * Scale fixtures + measured budgets (P09). Opt-in: `SCALE=1 npx playwright
- * test e2e/scale.spec.ts`. Budgets are deliberate ceilings — a regression
+ * test e2e/scale.spec.ts`. Budgets are deliberate ceilings - a regression
  * that blows one should fail loudly, not silently degrade.
  */
 test.skip(!process.env.SCALE, "scale suite is opt-in (SCALE=1)");

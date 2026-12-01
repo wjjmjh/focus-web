@@ -14,6 +14,7 @@ import {
 } from "../../services/taskService";
 import { recurrenceLabel } from "../../services/recurrence";
 import { ConfirmDialog } from "../../shared/components/Dialog";
+import { DifficultyPicker } from "../../shared/components/DifficultyPicker";
 import { DueDatePicker } from "../../shared/components/DueDatePicker";
 import { RecurrencePicker } from "../../shared/components/RecurrencePicker";
 import { PrioritySlider } from "../../shared/components/PrioritySlider";
@@ -36,11 +37,19 @@ const OWN_EDIT_MS = 1500;
 /** How long the collaborator-changed highlight plays. */
 const FLASH_MS = 1600;
 
-type FlashField = "title" | "description" | "priority" | "dueDate" | "recurrence" | "status" | "tags";
+type FlashField =
+  | "title"
+  | "description"
+  | "priority"
+  | "difficulty"
+  | "dueDate"
+  | "recurrence"
+  | "status"
+  | "tags";
 
 /**
- * Live collaborative task editor: every field commits as it is changed —
- * discrete fields instantly, text fields debounced — and renders straight
+ * Live collaborative task editor: every field commits as it is changed -
+ * discrete fields instantly, text fields debounced - and renders straight
  * from the replica, so collaborator edits appear the moment they sync.
  * There is no draft and no Save: the per-field merge in the sync engine is
  * the conflict handling. Fields a collaborator just changed flash briefly.
@@ -95,7 +104,7 @@ export function TaskDetailPanel({ taskId }: { taskId: string }) {
     const current = taskRef.current;
     if (!current) return;
     if (!value.trim()) {
-      // A task needs a title — an emptied field snaps back to the stored one.
+      // A task needs a title - an emptied field snaps back to the stored one.
       setTitle(current.title);
       return;
     }
@@ -221,6 +230,7 @@ export function TaskDetailPanel({ taskId }: { taskId: string }) {
     if (prev.title !== task.title) changed.push("title");
     if ((prev.description ?? "") !== (task.description ?? "")) changed.push("description");
     if (prev.priority !== task.priority) changed.push("priority");
+    if (prev.difficulty !== task.difficulty) changed.push("difficulty");
     if ((prev.dueDate ?? "") !== (task.dueDate ?? "")) changed.push("dueDate");
     if (
       prev.recurrence?.freq !== task.recurrence?.freq ||
@@ -359,6 +369,15 @@ export function TaskDetailPanel({ taskId }: { taskId: string }) {
 
           <Field label="Priority" flash={flashes.priority !== undefined}>
             <PrioritySlider value={pendingPriority ?? task.priority} onChange={onPriorityChange} />
+          </Field>
+
+          <Field label="Difficulty" flash={flashes.difficulty !== undefined}>
+            <DifficultyPicker
+              value={task.difficulty}
+              onChange={(difficulty) =>
+                commitPatch("difficulty", { difficulty: difficulty ?? null })
+              }
+            />
           </Field>
 
           <Field label="Due date" flash={flashes.dueDate !== undefined}>

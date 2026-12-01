@@ -78,7 +78,7 @@ export function computeRangeInsights(
     totalFocusMs += ms;
     byProject.set(session.projectId, (byProject.get(session.projectId) ?? 0) + ms);
     // Deliberate semantics (C11): focus time is attributed to the task's
-    // CURRENT priority — the report answers "where does my attention go
+    // CURRENT priority - the report answers "where does my attention go
     // relative to what matters now", so re-prioritising re-frames history.
     // Totals are accumulated task time: parallel focus sessions all count,
     // so the sum can exceed wall-clock time.

@@ -22,7 +22,7 @@ describe("sync outbox safety", () => {
     await clearPendingChanges();
   });
 
-  it("deleting a task records per-key deletes — never a table clear", async () => {
+  it("deleting a task records per-key deletes - never a table clear", async () => {
     const project = await seedProject();
     const task = await createTask(project.id, "Doomed", "focus"); // has a session
     await clearPendingChanges();

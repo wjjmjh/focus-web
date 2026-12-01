@@ -12,7 +12,7 @@ import type { PendingUpload } from "./uploads";
 
 /**
  * Live attachment editor: files picked or dropped here upload immediately
- * (the panel owns the in-flight list) and removing deletes right away — no
+ * (the panel owns the in-flight list) and removing deletes right away - no
  * staging. Its own drop zone: anything dropped here is filed as an
  * attachment, even an image, as distinct from the Media zone above it.
  */

@@ -11,7 +11,7 @@ import { localDateOnly, occurrencesBetween } from "./recurrence";
  * Spawns due occurrences of recurring templates. A template's due date
  * anchors the schedule; every slot whose date has arrived gets its own
  * ordinary occurrence task in Backlog. Ignored occurrences pile up as
- * overdue — deliberately (the user's chosen model): neglect is visible,
+ * overdue - deliberately (the user's chosen model): neglect is visible,
  * never silently rescheduled.
  *
  * Duplicate-safety without coordination:
@@ -44,7 +44,7 @@ export async function materializeRecurrences(today: Date = new Date()): Promise<
     try {
       created += await materializeTemplate(template, throughDate);
     } catch (err) {
-      // A lost race with another tab spawning the same ids is fine — the
+      // A lost race with another tab spawning the same ids is fine - the
       // rows exist either way. Nothing here may block the next template.
       console.warn("[focus-recurrence] template skipped:", err);
     }

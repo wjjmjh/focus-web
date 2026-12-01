@@ -60,9 +60,9 @@ describe("syncServerClock burst sampling", () => {
     const base = 1_000_000;
     const skew = 5_000; // server is 5s ahead
     scriptBurst([
-      // 100ms trip, asymmetric — its midpoint guess is off by 40ms.
+      // 100ms trip, asymmetric - its midpoint guess is off by 40ms.
       { p1: base, t1: base, p4: base + 100, t4: base + 100, recv: base + 90 + skew, send: base + 90 + skew },
-      // 10ms trip, symmetric — near-exact offset. Must win despite coming second.
+      // 10ms trip, symmetric - near-exact offset. Must win despite coming second.
       { p1: base + 200, t1: base + 200, p4: base + 210, t4: base + 210, recv: base + 205 + skew, send: base + 205 + skew },
     ]);
     await syncServerClock(2);

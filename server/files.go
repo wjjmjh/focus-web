@@ -195,7 +195,7 @@ func (s *server) handleGetFile(w http.ResponseWriter, r *http.Request) {
 	// Keys are immutable UUIDs, so the browser may cache forever and media
 	// elements can seek with Range requests instead of downloading whole files.
 	if acct == "" {
-		// Legacy unscoped URL: serve, but never cache — its cache identity
+		// Legacy unscoped URL: serve, but never cache - its cache identity
 		// is not account-scoped (R08 retirement path).
 		h.Set("Cache-Control", "private, no-store")
 	} else {
@@ -305,7 +305,7 @@ func (s *server) runFileCleanup(ctx context.Context) {
 	}
 }
 
-// cleanupOneObject removes one queued object — unless a live attachment
+// cleanupOneObject removes one queued object - unless a live attachment
 // references it again (a restore can resurrect a deleted attachment during
 // the grace period, R07). The reference check and queue-row removal run in
 // one transaction holding the owner's user lock, so they cannot race a

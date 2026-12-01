@@ -38,7 +38,7 @@ export interface DueState {
 }
 
 /**
- * Relative label for a due value — date-only ("2026-08-08") or timed
+ * Relative label for a due value - date-only ("2026-08-08") or timed
  * ("2026-08-08T14:30:05"). Parsed as local time so the day never shifts
  * with the timezone. All-day dues only become overdue on the next day;
  * timed dues become overdue the second they pass.

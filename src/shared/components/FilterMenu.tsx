@@ -181,7 +181,7 @@ export function TagMenuSection({
       )}
       {truncated && (
         <p className="px-3 pt-1 text-xs text-zinc-600">
-          Showing {shown} of {tags.length} — type to narrow
+          Showing {shown} of {tags.length} - type to narrow
         </p>
       )}
     </>

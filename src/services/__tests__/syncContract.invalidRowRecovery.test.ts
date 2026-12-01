@@ -10,7 +10,7 @@ import { saveCursor, saveGeneration, scheduleCatchUp } from "../sync/remote";
 /**
  * Invalid-row recovery contract (review round 11, finding AB01), probe
  * adopted verbatim as a permanent regression: a delta body containing a
- * row that fails validation publishes NOTHING — neither rows nor cursor
+ * row that fails validation publishes NOTHING - neither rows nor cursor
  * boundary. The cursor keeps pointing before the hole, so the snapshot
  * fallback is durably required: even if it fails and the client reloads,
  * the next catch-up re-encounters the hole instead of treating the
@@ -48,7 +48,7 @@ it("round11: failed fallback must not leave progress beyond a rejected row", asy
 
 it("round11: recovery after a failed fallback still revisits the missing state", async () => {
   // Reviewer acceptance: after reload or reconnect, the rejected boundary
-  // must not count as complete. Durability rests on the cursor itself —
+  // must not count as complete. Durability rests on the cursor itself -
   // the shared `_meta` value a fresh boot reads is still 10, so the next
   // catch-up re-requests from before the hole with no extra marker.
   const p = await createProject("recovered");

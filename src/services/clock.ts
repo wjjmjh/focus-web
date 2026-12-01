@@ -11,7 +11,7 @@
  *        on where in the trip the server spoke);
  *      - the round trip is timed with performance.now(), a monotonic
  *        stopwatch, so a wall-clock adjustment mid-sample can't corrupt
- *        the measurement — a sample where stopwatch and wall clock
+ *        the measurement - a sample where stopwatch and wall clock
  *        disagree is discarded outright;
  *      - the server reports both receive and send instants (NTP t2/t3),
  *        so its own processing time is subtracted from the trip;
@@ -21,7 +21,7 @@
  *
  * 2. Hybrid logical clock for LWW/OR-Set ordering. `hlcNow()` is strictly
  *    monotonic within this window AND never goes below any clock this
- *    device has observed in remote data (`observeClock`) — so an edit
+ *    device has observed in remote data (`observeClock`) - so an edit
  *    made after seeing another edit always outranks it, regardless of
  *    either machine's clock.
  */
@@ -57,7 +57,7 @@ export function setServerTime(serverNowMs: number, sentAt: number, receivedAt: n
 interface TimeSample {
   /** Server clock minus local clock, per the NTP four-timestamp formula. */
   offset: number;
-  /** Pure network round trip (server processing subtracted) — the error bound. */
+  /** Pure network round trip (server processing subtracted) - the error bound. */
   delay: number;
 }
 
@@ -81,7 +81,7 @@ async function sampleServerTime(): Promise<TimeSample | undefined> {
 /**
  * Measures the clock offset against the server: a burst of samples, of
  * which only the one with the tightest round trip is adopted. Never
- * throws — an unreachable server just keeps the current offset.
+ * throws - an unreachable server just keeps the current offset.
  */
 export async function syncServerClock(samples = 5): Promise<void> {
   let best: TimeSample | undefined;
@@ -90,7 +90,7 @@ export async function syncServerClock(samples = 5): Promise<void> {
       const s = await sampleServerTime();
       if (s && (best === undefined || s.delay < best.delay)) best = s;
     } catch {
-      // Offline or timed out — the remaining samples may still land.
+      // Offline or timed out - the remaining samples may still land.
     }
   }
   if (best) applyOffset(best.offset);

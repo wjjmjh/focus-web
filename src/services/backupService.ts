@@ -479,7 +479,7 @@ function mimeFor(preview: ImportPreview, storageKey: string): string {
 }
 
 /**
- * Server-staged restore (F06): file objects upload first (idempotent —
+ * Server-staged restore (F06): file objects upload first (idempotent -
  * existing keys are no-ops), then one atomic server call replaces the
  * workspace and bumps the sync generation so every device re-snapshots.
  * Nothing existing is touched until the server has verified the complete
@@ -518,8 +518,8 @@ export async function restoreWorkspace(
     onProgress?.({ stage: "restoring", done: 0, total: 1 });
     const d = preview.data;
     // Durable activation identity (T03): persisted BEFORE the request and
-    // bound to this archive's fingerprint. A retry after a lost response —
-    // even after a reload — reuses the same id, so the server confirms the
+    // bound to this archive's fingerprint. A retry after a lost response -
+    // even after a reload - reuses the same id, so the server confirms the
     // one activation instead of wiping the workspace again. A DIFFERENT
     // archive gets a fresh id.
     const fingerprint = await restoreFingerprint(preview);
@@ -545,7 +545,7 @@ export async function restoreWorkspace(
     });
     if (!res.ok) {
       if (res.status >= 400 && res.status < 500) {
-        // Definite rejection: this activation will never happen — a later
+        // Definite rejection: this activation will never happen - a later
         // attempt is a NEW restore, not a retry of this one.
         clearRestoreOpId(getActiveUserId());
       }
@@ -559,7 +559,7 @@ export async function restoreWorkspace(
     clearRestoreOpId(getActiveUserId());
 
     // The server holds the new workspace; adopt it locally. Pre-restore
-    // queued work refers to the replaced workspace and is dropped with it —
+    // queued work refers to the replaced workspace and is dropped with it -
     // deliberately, the user just chose the archive as the truth.
     const userId = getActiveUserId();
     await db.transaction("rw", [db._outbox, db._inflight], async () => {

@@ -3,7 +3,7 @@ import { serverNow } from "./clock";
 
 /**
  * Recurrence schedule math, all pure functions of (rule, anchor, today).
- * The template's due date anchors a fixed grid — anchor + k*interval —
+ * The template's due date anchors a fixed grid - anchor + k*interval -
  * so every device derives the identical slot dates, which (with
  * deterministic occurrence ids) is what makes uncoordinated spawning
  * duplicate-free.

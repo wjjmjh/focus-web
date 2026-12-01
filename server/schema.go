@@ -12,7 +12,7 @@ import (
 // under one advisory lock. There is deliberately no version bookkeeping:
 // the previous position-keyed gating (version = index+1) silently skipped
 // statements that were inserted mid-list, because a long-lived database
-// had already recorded those version numbers as applied — while every
+// had already recorded those version numbers as applied - while every
 // disposable test stack started fresh, ran the full list, and stayed
 // green. Running the whole list always makes schema drift self-healing.
 //
@@ -101,7 +101,7 @@ var migrations = []string{
 	// bug and must conflict, not silently ack.
 	`ALTER TABLE applied_ops ADD COLUMN IF NOT EXISTS payload_hash text NOT NULL DEFAULT ''`,
 	// T02: a replayed operation must be answered with its ORIGINAL
-	// authoritative outcome (merge data included) — a bare current version
+	// authoritative outcome (merge data included) - a bare current version
 	// cannot tell the client what its retry actually did.
 	`ALTER TABLE applied_ops ADD COLUMN IF NOT EXISTS result_kind text NOT NULL DEFAULT ''`,
 	`ALTER TABLE applied_ops ADD COLUMN IF NOT EXISTS result_version bigint NOT NULL DEFAULT 0`,

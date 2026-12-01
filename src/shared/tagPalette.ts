@@ -2,7 +2,7 @@
  * The tag color palette: a curated set of swatches instead of a free color
  * picker. Chips render the color as text over a ~10% tint of itself, so
  * every entry is a bright 400-level value that stays readable on the dark
- * surfaces — no contrast math needed anywhere.
+ * surfaces - no contrast math needed anywhere.
  */
 export interface TagColor {
   value: string;
@@ -27,7 +27,7 @@ export const TAG_PALETTE: TagColor[] = [
 /**
  * Deterministic default for a newly created tag, hashed from its name so
  * the same tag name lands on the same color on every device. Gray (the
- * last entry) is left out: an automatic color should be colorful —
+ * last entry) is left out: an automatic color should be colorful -
  * muting a tag is a choice.
  */
 export function defaultTagColor(name: string): string {

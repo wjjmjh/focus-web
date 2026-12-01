@@ -11,7 +11,7 @@ import { localDateOnly } from "../recurrence";
  * ordinary occurrence task per arrived slot (deterministic id
  * `<templateId>:<date>`); ignored occurrences pile up as overdue, and the
  * synced `recurrenceSpawnedThrough` watermark stops anything from being
- * spawned twice — including occurrences the user deleted.
+ * spawned twice - including occurrences the user deleted.
  */
 describe("recurring tasks (spawn model)", () => {
   beforeEach(clearDatabase);
@@ -104,7 +104,7 @@ describe("recurring tasks (spawn model)", () => {
 
     const { task: done, completed } = await moveTask(todays.id, "done");
     expect(completed).toBe(true);
-    expect(done.status).toBe("done"); // parks in Done — no rolling
+    expect(done.status).toBe("done"); // parks in Done - no rolling
     expect(done.completedAt).toBeDefined();
   });
 

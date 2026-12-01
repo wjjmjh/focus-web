@@ -2,7 +2,7 @@
  * Round-6 review probes (UPDATE-TECHNICAL-REVIEW-ROUND-6 W01/W02), adopted
  * as permanent regressions. On the reviewed implementation both failed:
  *  - W01: a full snapshot must retain (as shadows) the authoritative rows
- *    it delivers that pending local work overlays — snapshot and delta
+ *    it delivers that pending local work overlays - snapshot and delta
  *    application share one reconciliation invariant.
  *  - W02: remote rows are validated BEFORE shadow retention; a malformed
  *    row is rejected identically with or without pending local work.
@@ -20,7 +20,7 @@ import { applyRemoteChanges, saveCursor, saveGeneration, replaceLocalFromSnapsho
 /**
  * Systematic delayed-delivery orderings (round-5 feedback): the variable is
  * EVENT ORDER, not whether each operation succeeds in isolation. These
- * complement the adopted probe suites (rounds 3–5) which cover: lost merge
+ * complement the adopted probe suites (rounds 3-5) which cover: lost merge
  * + later edit, lost merge + deletion, lost merge + newer update, stale
  * snapshot after adoption, and cross-tab generation adoption.
  */

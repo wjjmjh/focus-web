@@ -6,7 +6,7 @@ import { wipeLocalCache } from "../services/sync";
 import { Dialog } from "../shared/components/Dialog";
 
 /**
- * Sign out, optionally removing this device's local cache (S08) — the
+ * Sign out, optionally removing this device's local cache (S08) - the
  * distinction matters on shared machines. Pending unsynced work is called
  * out explicitly before it can be discarded.
  */
@@ -23,7 +23,7 @@ export function SignOutDialog({ onClose }: { onClose: () => void }) {
     if (!res || (!res.ok && res.status !== 401)) {
       setWarning(
         "The server could not be reached to end the session. You can retry, or sign out " +
-          "anyway — the session then remains valid server-side until it expires.",
+          "anyway - the session then remains valid server-side until it expires.",
       );
       if (!confirmedOffline.current) {
         confirmedOffline.current = true;
@@ -64,7 +64,7 @@ export function SignOutDialog({ onClose }: { onClose: () => void }) {
         {pending > 0 && (
           <p className="rounded-lg border border-amber-400/20 bg-amber-400/10 px-3 py-2 text-sm text-amber-200">
             {pending} change(s) on this device have not reached the server yet. They will sync the
-            next time this account signs in here{wipe ? " — wiping the cache discards them" : ""}.
+            next time this account signs in here{wipe ? " - wiping the cache discards them" : ""}.
           </p>
         )}
         <label className="flex items-start gap-2 text-sm text-zinc-300">

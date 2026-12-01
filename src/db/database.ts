@@ -26,7 +26,7 @@ export class FocusDatabase extends Dexie {
   /** Shared replica metadata (workspace generation): transactional with the
    * replica it describes, and shared by every tab (U01). */
   _meta!: Table<MetaRow, string>;
-  /** Authoritative remote rows deferred because local intent was pending —
+  /** Authoritative remote rows deferred because local intent was pending -
    * reconciled when that intent is acknowledged (V01). */
   _shadow!: Table<ShadowRow, string>;
 
@@ -60,7 +60,7 @@ export class FocusDatabase extends Dexie {
     this.version(3).stores({
       _inflight: "userId",
     });
-    // v4: the workspace generation lives WITH the replica it describes —
+    // v4: the workspace generation lives WITH the replica it describes -
     // one shared, transactional value instead of per-tab module state (U01).
     this.version(4).stores({
       _meta: "key",

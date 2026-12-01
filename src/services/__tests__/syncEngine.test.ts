@@ -46,7 +46,7 @@ describe("sync engine core guarantees", () => {
     const groupsOf = (table: string) =>
       rows.filter((r) => r.change.table === table).map((r) => r.groupId);
     expect(rows.length).toBeGreaterThan(1);
-    // The focus transition writes task + session together — same group.
+    // The focus transition writes task + session together - same group.
     const taskGroups = groupsOf("tasks").filter((g) =>
       groupsOf("focusSessions").includes(g),
     );
@@ -95,7 +95,7 @@ describe("sync engine core guarantees", () => {
 
   it("C01/AB01: a malformed server row rejects the whole batch and demands recovery", async () => {
     // Since round 11 a delta body is atomic: one malformed row means
-    // NOTHING applies and no boundary publishes — the returned flag forces
+    // NOTHING applies and no boundary publishes - the returned flag forces
     // the snapshot fallback, which delivers the valid rows instead
     // (recovery covered by syncContract.invalidRowRecovery.test.ts).
     const needsRecovery = await applyRemoteChanges([

@@ -35,7 +35,7 @@ export function HomePage() {
   const tasks = useLiveQuery(() => db.tasks.filter((t) => t.archivedAt === undefined).toArray(), []);
   const sessions = useLiveQuery(() => db.focusSessions.toArray(), []);
 
-  // Only tags referenced by projects — never the whole tag table.
+  // Only tags referenced by projects - never the whole tag table.
   const usedTagKey = useMemo(() => {
     const ids = new Set<string>();
     for (const p of projects ?? []) for (const id of p.tagIds ?? []) ids.add(id);
@@ -204,7 +204,7 @@ export function HomePage() {
               ones to <span className="text-zinc-200">Ready</span>.
             </li>
             <li>
-              Drag a task into <span className="text-zinc-200">Focus</span> — its timer starts
+              Drag a task into <span className="text-zinc-200">Focus</span> - its timer starts
               automatically. Pause or finish it from the card.
             </li>
             <li>

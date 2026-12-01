@@ -12,7 +12,7 @@ import type { TextCrdtElement } from "../shared/types";
  * Positions are base-36 fraction strings, suffixed with a per-window site
  * id + counter, which makes every position unique and totally ordered by
  * plain string comparison. Merging two replicas is therefore just a set
- * union by `p` with OR-ed tombstones — order-independent, idempotent, and
+ * union by `p` with OR-ed tombstones - order-independent, idempotent, and
  * convergent (a state-based CRDT). The server does exactly that; only
  * clients ever *generate* positions.
  *
@@ -71,7 +71,7 @@ function allocBetween(left: string, right: string): string {
 /**
  * Globally unique fractional key strictly between two others ("" = open
  * bound). Also used for board sort orders: keys can always be generated
- * between any two neighbours, so columns never need renumbering — which
+ * between any two neighbours, so columns never need renumbering - which
  * removes the renumber-races-a-concurrent-insert hazard entirely.
  */
 export function positionBetween(left: string, right: string): string {
@@ -180,7 +180,7 @@ export function applyTextEdit(
 }
 
 /**
- * State merge: union by position, tombstones win. Order-independent —
+ * State merge: union by position, tombstones win. Order-independent -
  * exists client-side only for tests/symmetry; the server does the same.
  */
 export function mergeCrdt(a: TextCrdtElement[], b: TextCrdtElement[]): TextCrdtElement[] {

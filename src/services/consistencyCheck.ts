@@ -98,7 +98,7 @@ export async function runConsistencyCheck(): Promise<string[]> {
         repairs.push("Closed a running session on a paused focus task.");
         continue;
       }
-      // At most one open session per task — keep the most recently started.
+      // At most one open session per task - keep the most recently started.
       if (sessions.length > 1) {
         sessions.sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
         for (const s of sessions.slice(1)) {
@@ -108,7 +108,7 @@ export async function runConsistencyCheck(): Promise<string[]> {
       }
     }
 
-    // Focused tasks without a running session get one reopened — unless the
+    // Focused tasks without a running session get one reopened - unless the
     // user paused them on purpose.
     for (const task of focusedTasks) {
       if (!openByTask.has(task.id) && !task.focusPaused) {

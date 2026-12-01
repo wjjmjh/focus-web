@@ -3,7 +3,7 @@
  * permanent regression. On the reviewed implementation it failed: inferred
  * snapshot absence carried an unbeatable synthetic version, so the delta
  * proving the retried creation succeeded was rejected and the ack then
- * removed the row — persistent local omission of a live server row.
+ * removed the row - persistent local omission of a live server row.
  * Absence of a SENT creation is now an observation (version 0 with its
  * snapshot boundary) that later authoritative evidence supersedes;
  * confirmed tombstones (acknowledged rows) remain unbeatable.
@@ -20,7 +20,7 @@ import { applyRemoteChanges, saveCursor, saveGeneration, replaceLocalFromSnapsho
 /**
  * Systematic delayed-delivery orderings (round-5 feedback): the variable is
  * EVENT ORDER, not whether each operation succeeds in isolation. These
- * complement the adopted probe suites (rounds 3–5) which cover: lost merge
+ * complement the adopted probe suites (rounds 3-5) which cover: lost merge
  * + later edit, lost merge + deletion, lost merge + newer update, stale
  * snapshot after adoption, and cross-tab generation adoption.
  */

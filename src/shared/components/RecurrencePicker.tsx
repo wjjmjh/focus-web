@@ -21,7 +21,7 @@ interface RecurrencePickerProps {
 
 /**
  * Repeat rule editor: frequency pills (the same idiom as the status
- * buttons) and a stepper for the "every N" interval — no native controls,
+ * buttons) and a stepper for the "every N" interval - no native controls,
  * which never match the theme.
  */
 export function RecurrencePicker({ value, onChange }: RecurrencePickerProps) {

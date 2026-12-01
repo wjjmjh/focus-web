@@ -6,7 +6,7 @@ type Row = Record<string, unknown>;
 /**
  * Client mirror of the server's field-LWW merge (merge.go), used to rebase
  * a still-pending local edit onto a merged server row (R03): each field is
- * taken from whichever side wrote it later, the server winning ties —
+ * taken from whichever side wrote it later, the server winning ties -
  * exactly the outcome the server itself would produce.
  */
 export function mergeLwwRows(server: Row, local: Row): Row {

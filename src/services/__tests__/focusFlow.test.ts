@@ -64,7 +64,7 @@ describe("focus behaviour", () => {
     expect(reopened.completedAt).toBeUndefined();
   });
 
-  it("supports many focused tasks at once, each with its own running session — across projects", async () => {
+  it("supports many focused tasks at once, each with its own running session - across projects", async () => {
     const projectA = await seedProject("Project A");
     const projectB = await seedProject("Project B");
     const first = await seedTask(projectA.id, "Build authentication", "ready");

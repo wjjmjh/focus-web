@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { Priority } from "../shared/types";
+import type { Difficulty, Priority } from "../shared/types";
 
 interface UiState {
   selectedTaskId?: string;
@@ -9,7 +9,7 @@ interface UiState {
   /** Bumped on every user-driven completion; Confetti listens to it. */
   celebrationNonce: number;
   celebrationStrength: "normal" | "strong";
-  celebrate: (priority: Priority) => void;
+  celebrate: (priority: Priority, difficulty?: Difficulty) => void;
 
   errorMessage?: string;
   showError: (message: string) => void;
@@ -34,10 +34,14 @@ export const useUiStore = create<UiState>((set) => ({
 
   celebrationNonce: 0,
   celebrationStrength: "normal",
-  celebrate: (priority) =>
+  celebrate: (priority, difficulty) =>
     set((s) => ({
       celebrationNonce: s.celebrationNonce + 1,
-      celebrationStrength: priority === "high" || priority === "critical" ? "strong" : "normal",
+      // A boss kill earns the big burst, whatever its priority.
+      celebrationStrength:
+        priority === "high" || priority === "critical" || difficulty === "boss"
+          ? "strong"
+          : "normal",
     })),
 
   errorMessage: undefined,

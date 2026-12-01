@@ -5,10 +5,17 @@ import { createTask } from "../../services/taskService";
 import { Dialog } from "../../shared/components/Dialog";
 import { DropOverlay } from "../../shared/components/DropOverlay";
 import { useFileDrop } from "../../shared/hooks/useFileDrop";
+import { DifficultyPicker } from "../../shared/components/DifficultyPicker";
 import { DueDatePicker } from "../../shared/components/DueDatePicker";
 import { PrioritySlider } from "../../shared/components/PrioritySlider";
 import { RecurrencePicker } from "../../shared/components/RecurrencePicker";
-import type { AttachmentKind, Priority, TaskRecurrence, TaskStatus } from "../../shared/types";
+import type {
+  AttachmentKind,
+  Difficulty,
+  Priority,
+  TaskRecurrence,
+  TaskStatus,
+} from "../../shared/types";
 import { reportError } from "../../store/uiStore";
 import { TagListEditor } from "../tasks/TagPicker";
 
@@ -29,10 +36,11 @@ export function NewTaskDialog({ projectId, status, onClose }: NewTaskDialogProps
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [priority, setPriority] = useState<Priority>("none");
+  const [difficulty, setDifficulty] = useState<Difficulty | undefined>(undefined);
   const [dueDate, setDueDate] = useState("");
   const [recurrence, setRecurrence] = useState<TaskRecurrence | undefined>(undefined);
   const [tagIds, setTagIds] = useState<string[]>([]);
-  // Staged uploads, tagged with the section they were added from — the same
+  // Staged uploads, tagged with the section they were added from - the same
   // media/file split the task panel uses; uploaded after the task exists.
   const [pending, setPending] = useState<StagedFile[]>([]);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -68,6 +76,7 @@ export function NewTaskDialog({ projectId, status, onClose }: NewTaskDialogProps
       // failure never discards the visible draft or its staged files (C10).
       task = await createTask(projectId, title, status, {
         priority,
+        difficulty,
         description,
         dueDate: dueDate || undefined,
         recurrence,
@@ -131,6 +140,13 @@ export function NewTaskDialog({ projectId, status, onClose }: NewTaskDialogProps
               onChange={(next) => setDueDate(next ?? "")}
             />
           </div>
+        </div>
+
+        <div>
+          <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-zinc-400">
+            Difficulty
+          </span>
+          <DifficultyPicker value={difficulty} onChange={setDifficulty} />
         </div>
 
         <div>

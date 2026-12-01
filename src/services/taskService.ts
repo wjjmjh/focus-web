@@ -1,5 +1,12 @@
 import { db } from "../db/database";
-import type { Priority, Task, TaskRecurrence, TaskStatus, TextCrdtElement } from "../shared/types";
+import type {
+  Difficulty,
+  Priority,
+  Task,
+  TaskRecurrence,
+  TaskStatus,
+  TextCrdtElement,
+} from "../shared/types";
 import {
   compareSortOrder,
   orderForAppend,
@@ -27,6 +34,7 @@ async function sortedColumn(projectId: string, status: TaskStatus): Promise<Task
 
 export interface NewTaskExtras {
   priority?: Priority;
+  difficulty?: Difficulty;
   description?: string;
   dueDate?: string;
   tagIds?: string[];
@@ -52,6 +60,7 @@ export async function createTask(
       title: trimmed,
       status,
       priority: extras.priority ?? "none",
+      ...(extras.difficulty ? { difficulty: extras.difficulty } : {}),
       ...(description ? { description } : {}),
       // A repeat rule needs an anchor date to advance from.
       ...(extras.dueDate
@@ -85,6 +94,7 @@ export interface TaskPatch {
   /** The document state the description draft was typed against (C04). */
   descriptionBase?: { text: string; crdt: TextCrdtElement[] };
   priority?: Priority;
+  difficulty?: Difficulty | null;
   dueDate?: string | null;
   recurrence?: TaskRecurrence | null;
 }
@@ -126,6 +136,18 @@ export async function updateTask(id: string, patch: TaskPatch): Promise<void> {
         activityRecord(id, "priority_changed", { from: task.priority, to: patch.priority }),
       );
     }
+    if (patch.difficulty !== undefined) {
+      const next = patch.difficulty ?? undefined;
+      if (next !== task.difficulty) {
+        update.difficulty = next;
+        await db.taskActivities.add(
+          activityRecord(id, "difficulty_changed", {
+            from: task.difficulty ?? null,
+            to: next ?? null,
+          }),
+        );
+      }
+    }
     if (patch.dueDate !== undefined) {
       const next = patch.dueDate ?? undefined;
       if (next !== task.dueDate) {
@@ -154,7 +176,7 @@ export async function updateTask(id: string, patch: TaskPatch): Promise<void> {
 }
 
 /**
- * Clears the repeat rule driving this task's series — from anywhere in the
+ * Clears the repeat rule driving this task's series - from anywhere in the
  * series: on a template its own rule, on a spawned occurrence the
  * template's. The one-click "Stop repeating" path, so nobody has to dig
  * the template out of Done first.
@@ -173,7 +195,7 @@ export interface MoveResult {
 
 /**
  * Moves a task to a column position. Handles ordering, focus session
- * lifecycle and completion — atomically. Any number of tasks may be in
+ * lifecycle and completion - atomically. Any number of tasks may be in
  * Focus; each carries its own running session.
  */
 export async function moveTask(

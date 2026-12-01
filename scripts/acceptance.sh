@@ -133,6 +133,15 @@ code=$(pushcode $A $GA "[{\"table\":\"tasks\",\"op\":\"put\",\"key\":\"$RT\",\"d
 [ "$code" = 400 ] || fail "recurrence: invalid freq accepted ($code)"
 push $A $GA "[{\"table\":\"tasks\",\"op\":\"delete\",\"key\":\"$RT\"}]" >/dev/null
 
+# Difficulty: a valid level round-trips; an unknown dino is rejected
+DT=aaaaaaa5-5555-4555-8555-555555555555
+R=$(push $A $GA "[{\"table\":\"tasks\",\"op\":\"put\",\"key\":\"$DT\",\"data\":{\"id\":\"$DT\",\"projectId\":\"$P\",\"title\":\"boss fight\",\"status\":\"backlog\",\"priority\":\"none\",\"difficulty\":\"brutal\",\"tagIds\":[],\"sortOrder\":\"a\",\"createdAt\":\"$NOW\",\"updatedAt\":\"$NOW\"},\"baseVersion\":0}]")
+echo "$R" | grep -q '"conflicts":\[\]' || fail "difficulty: valid level conflicted: $R"
+curl -s -b $A $B/api/sync/snapshot | grep -q '"difficulty":"brutal"' || fail "difficulty: level lost in snapshot"
+code=$(pushcode $A $GA "[{\"table\":\"tasks\",\"op\":\"put\",\"key\":\"$DT\",\"data\":{\"id\":\"$DT\",\"projectId\":\"$P\",\"title\":\"boss fight\",\"status\":\"backlog\",\"priority\":\"none\",\"difficulty\":\"dragon\",\"tagIds\":[],\"sortOrder\":\"a\",\"createdAt\":\"$NOW\",\"updatedAt\":\"$NOW\"},\"baseVersion\":1}]")
+[ "$code" = 400 ] || fail "difficulty: unknown level accepted ($code)"
+push $A $GA "[{\"table\":\"tasks\",\"op\":\"delete\",\"key\":\"$DT\"}]" >/dev/null
+
 # Tag color: a chosen color survives the round trip; an oversize one is rejected
 TGC=aaaaaaa4-4444-4444-8444-444444444444
 R=$(push $A $GA "[{\"table\":\"tags\",\"op\":\"put\",\"key\":\"$TGC\",\"data\":{\"id\":\"$TGC\",\"name\":\"favcolor\",\"color\":\"#0f1e2d\",\"createdAt\":\"$NOW\"},\"baseVersion\":0}]")
@@ -178,8 +187,8 @@ AFTER=$(curl -s -b $A $B/api/sync/snapshot)
 code=$(curl -s -o /dev/null -w '%{http_code}' -b $A -H 'Content-Type: application/json' -d "{\"tables\":{\"tasks\":[{\"id\":\"$KT\",\"projectId\":\"00000000-0000-4000-8000-000000000009\",\"title\":\"orphan\",\"status\":\"backlog\",\"priority\":\"none\",\"tagIds\":[],\"sortOrder\":\"a\",\"createdAt\":\"$NOW\",\"updatedAt\":\"$NOW\"}]},\"files\":[]}" $B/api/restore)
 [ "$code" = 400 ] || fail "R10 broken graph accepted ($code)"
 
-# U03: a fully REVERSED three-level graph (activity, task, project) — the
-# deepest dependency case — commits the same valid graph as parent-first
+# U03: a fully REVERSED three-level graph (activity, task, project) - the
+# deepest dependency case - commits the same valid graph as parent-first
 # order. (Representative worst case, not an enumeration of permutations.)
 GP=cccccccc-1111-4111-8111-111111111111
 GT=cccccccc-2222-4222-8222-222222222222

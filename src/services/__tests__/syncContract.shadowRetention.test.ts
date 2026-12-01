@@ -6,7 +6,7 @@
  *    against it instead of finalizing the replica behind server state the
  *    cursor already passed.
  *  - V02: snapshot application is monotonic in generation and ordered by
- *    cursor within one — a delayed pre-restore response can neither roll
+ *    cursor within one - a delayed pre-restore response can neither roll
  *    back `_meta` nor quarantine valid new-generation work.
  */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";

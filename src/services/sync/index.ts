@@ -39,7 +39,7 @@ export type { CurrentUser } from "./types";
  * API) is the durable, per-user system of record.
  *
  *  - A Dexie DBCore middleware records every committed local mutation into
- *    an outbox table *in the same transaction* — a crash can never separate
+ *    an outbox table *in the same transaction* - a crash can never separate
  *    a committed change from its sync operation (F03).
  *  - Rows carry a server version (`_v`); pushes are compare-and-set or
  *    field-merged, with idempotency keys and transaction-group batching, so
@@ -63,7 +63,7 @@ widenTransactionScope();
 
 setOnEnqueued(() => void flush());
 // A CAS conflict means our dropped write may be hiding server state older
-// than the cursor — only a snapshot is guaranteed to converge (R04).
+// than the cursor - only a snapshot is guaranteed to converge (R04).
 setOnConflicts(() => void forceSnapshot());
 const announceQuarantine = (count: number, reason: "stale_generation" | "rejected") => {
   // Never silent: refused work is preserved and announced. The sync chip
@@ -73,7 +73,7 @@ const announceQuarantine = (count: number, reason: "stale_generation" | "rejecte
     .showError(
       reason === "stale_generation"
         ? `${count} change(s) were made against a workspace that has since been restored. ` +
-            "They were set aside — open the sync status to review them."
+            "They were set aside - open the sync status to review them."
         : `${count} change(s) were rejected by the server and set aside. ` +
             "Open the sync status to review them.",
     );
@@ -93,7 +93,7 @@ setUnauthorizedHandler(() => {
 /**
  * Cross-tab account coordination: the replica marker is shared per origin,
  * so when another tab signs out or signs in as someone else, this tab's
- * user, replica, and queue no longer match the cookie. Reboot the tab —
+ * user, replica, and queue no longer match the cookie. Reboot the tab -
  * boot re-authenticates and re-scopes everything.
  */
 function watchAccountChanges(): void {
@@ -126,7 +126,7 @@ export async function initSync(): Promise<SyncStatusResult> {
     if (!health.sync) return "offline";
     // Both directions (compatibility): a newer server may have moved on,
     // and an OLDER server lacks the restore/idempotency semantics this
-    // client depends on — syncing against it could corrupt the queue.
+    // client depends on - syncing against it could corrupt the queue.
     if ((health.protocol ?? 0) !== PROTOCOL_VERSION) {
       console.error(
         `[focus-sync] protocol mismatch (server ${health.protocol ?? "none"}, client ${PROTOCOL_VERSION}); refusing to sync.`,
@@ -161,7 +161,7 @@ export async function initSync(): Promise<SyncStatusResult> {
   setServerAvailable(true);
   await migrateLegacyOutbox(currentUser.id);
   // Pre-fencing queue rows are adopted into the workspace this device last
-  // synced — a restore that happened while it was offline then quarantines
+  // synced - a restore that happened while it was offline then quarantines
   // them at the transition instead of letting them slip through (T01/T04).
   await adoptLegacyGenerations(currentUser.id, knownGeneration);
   watchAccountChanges();

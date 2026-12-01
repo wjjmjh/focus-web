@@ -33,7 +33,7 @@ export interface OutboxRow {
   /**
    * The workspace generation this mutation was recorded under (T01),
    * stamped in the same transaction as the mutation itself. Work from an
-   * older generation is quarantined at the transition — it must never be
+   * older generation is quarantined at the transition - it must never be
    * silently relabelled as belonging to a restored workspace.
    */
   generation?: number;
@@ -47,7 +47,7 @@ export interface OutboxRow {
 
 /**
  * A push frozen at send time (R01): the retry after a lost response must
- * resend these exact bytes — the server may already have recorded their
+ * resend these exact bytes - the server may already have recorded their
  * operation ids, and an id is only interchangeable with its payload.
  */
 export interface InflightRequest {
@@ -82,7 +82,7 @@ export interface ShadowRow {
   deleted?: 1;
   /**
    * Distinguishes a CONFIRMED deletion (absence of a previously
-   * acknowledged row — tombstone-wins makes that irreversible for the id)
+   * acknowledged row - tombstone-wins makes that irreversible for the id)
    * from an OBSERVED absence of a sent-but-unacknowledged creation, which
    * is only "absent at this snapshot's boundary" and must yield to later
    * authoritative evidence that the creation succeeded (Y01).

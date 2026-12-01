@@ -19,8 +19,8 @@ const PAGE_SIZE = 50;
 
 /**
  * A project's archived tasks, reached from the board header (like Files).
- * Search and filtering are the board's own FilterBar — tag-name search,
- * priority/due/tag filters, "/" to focus — applied to the archive, with
+ * Search and filtering are the board's own FilterBar - tag-name search,
+ * priority/due/tag filters, "/" to focus - applied to the archive, with
  * tasks grouped by month archived.
  */
 export function ProjectArchivePage() {
@@ -74,7 +74,7 @@ export function ProjectArchivePage() {
   }, []);
 
   // Only the tags referenced by the archive (plus any selected in the
-  // filter) are loaded — never the whole tag table.
+  // filter) are loaded - never the whole tag table.
   const usedTagKey = useMemo(() => {
     const ids = new Set<string>(filters.tagIds);
     for (const t of archived ?? []) for (const id of t.tagIds) ids.add(id);

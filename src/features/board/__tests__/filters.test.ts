@@ -3,7 +3,7 @@ import type { Task } from "../../../shared/types";
 import { EMPTY_FILTERS, taskMatchesFilters } from "../filters";
 
 /**
- * Dueness semantics: "overdue" means "needs attention past its date" — a
+ * Dueness semantics: "overdue" means "needs attention past its date" - a
  * completed task never qualifies, however old its due date. Regression for
  * the Done column turning red once recurring occurrences (which always
  * carry their slot date) started finishing there.

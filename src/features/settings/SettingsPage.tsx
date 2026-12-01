@@ -66,7 +66,7 @@ export function SettingsPage() {
     try {
       await restoreWorkspace(preview);
     } catch (err) {
-      reportError(err, "The workspace could not be imported. Your existing data may be incomplete — restore from a backup if anything looks wrong.");
+      reportError(err, "The workspace could not be imported. Your existing data may be incomplete - restore from a backup if anything looks wrong.");
     } finally {
       setBusy(false);
     }

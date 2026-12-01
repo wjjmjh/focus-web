@@ -98,7 +98,7 @@ export function PendingWorkDialog({ onClose }: { onClose: () => void }) {
               Set aside <span className="font-normal">{quarantined.length}</span>
             </h3>
             <p className="mt-1 text-amber-200/80">
-              These changes were refused by the server — usually because the workspace was
+              These changes were refused by the server - usually because the workspace was
               restored from a backup after they were made. They will not be sent. Export them
               if you need their contents, then discard.
             </p>

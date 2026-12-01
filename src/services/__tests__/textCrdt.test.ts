@@ -58,9 +58,9 @@ describe("text CRDT", () => {
     }
   });
 
-  it("merges concurrent edits from two replicas — both survive", () => {
+  it("merges concurrent edits from two replicas - both survive", () => {
     const base = crdtFromText("Hello world");
-    // Replica A appends; replica B prepends — both diverge from base.
+    // Replica A appends; replica B prepends - both diverge from base.
     const a = applyTextEdit(base, "Hello world", "Hello world from A");
     const b = applyTextEdit(base, "Hello world", "Say: Hello world");
 

@@ -51,7 +51,7 @@ function encode(
 async function imageThumbnail(file: Blob): Promise<Blob | undefined> {
   // Two-step decode: the probe briefly materialises the full-size bitmap to
   // learn its dimensions, then the real decode downscales. Peak memory is
-  // therefore one full decode per image — bounded overall because the
+  // therefore one full decode per image - bounded overall because the
   // thumbnail queue runs strictly one at a time (D07).
   const probe = await createImageBitmap(file);
   const { w, h } = fit(probe.width, probe.height);

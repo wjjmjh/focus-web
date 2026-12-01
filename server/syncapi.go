@@ -54,7 +54,7 @@ func (s *server) handleRestore(w http.ResponseWriter, r *http.Request) {
 	}
 	// The activation identity is bound to this exact payload (T03): the
 	// same id with a different dataset is a client bug, and two concurrent
-	// requests with the same unseen id must activate exactly once — the
+	// requests with the same unseen id must activate exactly once - the
 	// duplicate check therefore happens INSIDE the locked transaction.
 	restoreHash := func() string {
 		h := sha256.New()
@@ -100,13 +100,13 @@ func (s *server) handleRestore(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	// The whole relationship graph is validated before any destructive
-	// work — restore is the one endpoint that replaces everything, so a
+	// work - restore is the one endpoint that replaces everything, so a
 	// dangling reference here would corrupt the replacement (R10).
 	if msg := validateRestoreGraph(body.Tables); msg != "" {
 		s.writeError(w, http.StatusBadRequest, "invalid_change", msg)
 		return
 	}
-	// Required objects are derived from the restored attachment rows —
+	// Required objects are derived from the restored attachment rows -
 	// never trusted from the caller's list (R10). The caller may not stage
 	// unrelated objects either; they would become instant orphans.
 	requiredKeys := requiredFileKeys(body.Tables)
@@ -133,7 +133,7 @@ func (s *server) handleRestore(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		// Staged object identity: when the client provides a checksum, the
-		// stored bytes must match it — an immutable-PUT ack against an
+		// stored bytes must match it - an immutable-PUT ack against an
 		// older object with the same key is caught here (R10/D06).
 		if want := body.Checksums[key]; want != "" {
 			got, err := s.objectSHA256(r.Context(), uid+"/"+key)
@@ -162,7 +162,7 @@ func (s *server) handleRestore(w http.ResponseWriter, r *http.Request) {
 	}
 	// Retry-safe activation (T03), decided under the user lock: a replay of
 	// an already-activated restore confirms it (same payload) or is refused
-	// (different payload) — it never runs the replacement again.
+	// (different payload) - it never runs the replacement again.
 	if body.OpID != "" {
 		var storedHash string
 		err := tx.QueryRow(ctx,
@@ -362,7 +362,7 @@ func (s *server) handleSnapshot(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleChanges returns everything that changed for this user after the
-// given cursor — including tombstones, which is how deletions propagate to
+// given cursor - including tombstones, which is how deletions propagate to
 // incremental clients. A cursor from the future (e.g. a rebuilt database)
 // answers full=true so the client falls back to a snapshot.
 func (s *server) handleChanges(w http.ResponseWriter, r *http.Request) {
@@ -453,6 +453,7 @@ var opIDPattern = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
 
 var taskStatuses = map[string]bool{"backlog": true, "ready": true, "focus": true, "done": true}
 var taskPriorities = map[string]bool{"none": true, "low": true, "medium": true, "high": true, "critical": true}
+var taskDifficulties = map[string]bool{"easy": true, "medium": true, "hard": true, "brutal": true, "boss": true}
 var recurrenceFreqs = map[string]bool{"daily": true, "weekly": true, "monthly": true}
 
 // validRecurrence checks a task's repeat rule: {freq, interval} with a
@@ -615,6 +616,11 @@ func validateRecordShape(table string, obj map[string]any) string {
 		if pr, _ := obj["priority"].(string); !taskPriorities[pr] {
 			return "task priority invalid"
 		}
+		if d, present := obj["difficulty"]; present {
+			if s, ok := d.(string); !ok || !taskDifficulties[s] {
+				return "task difficulty invalid"
+			}
+		}
 		if !validStringArray(obj["tagIds"]) {
 			return "task tagIds invalid"
 		}
@@ -772,7 +778,7 @@ func (s *server) handlePush(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Generation fencing (R06/T04): every write MUST name the workspace
-	// generation it was made against — omitting it is no longer a
+	// generation it was made against - omitting it is no longer a
 	// permissive legacy path an old client could slip through. Protocol 3
 	// clients always send it; anything else is refused with a distinct code
 	// so the client can recover explicitly.
@@ -804,7 +810,7 @@ func (s *server) handlePush(w http.ResponseWriter, r *http.Request) {
 	// A change with an opId that was already applied is acknowledged with
 	// the row's current version instead of being re-applied (C02). The id
 	// is only interchangeable with its exact payload: a replay carrying
-	// different bytes means a client compacted an already-sent operation —
+	// different bytes means a client compacted an already-sent operation -
 	// treating it as applied would silently discard the newer edit (R01).
 	type replayState int
 	const (
@@ -844,8 +850,8 @@ func (s *server) handlePush(w http.ResponseWriter, r *http.Request) {
 		return opReplayed, &opOutcome{kind: kind, version: version, data: data}, nil
 	}
 	// The authoritative outcome is stored WITH the id (T02): a replay is
-	// answered with what the operation actually did — including the merged
-	// row — never with whatever the record looks like by retry time.
+	// answered with what the operation actually did - including the merged
+	// row - never with whatever the record looks like by retry time.
 	recordOp := func(c change, out opOutcome) error {
 		if c.OpID == "" {
 			return nil
@@ -984,7 +990,7 @@ func (s *server) handlePush(w http.ResponseWriter, r *http.Request) {
 			conflicts = append(conflicts, conflictRow{c.Table, c.Key})
 			return opOutcome{kind: "conflict"}, false, nil
 		case c.BaseVersion != current && lwwTables[c.Table]:
-			// Concurrent edit on an LWW table: merge field-by-field —
+			// Concurrent edit on an LWW table: merge field-by-field -
 			// both writers' non-overlapping changes survive.
 			mergedData, err := mergeLWW(serverData, c.Data)
 			if err != nil {
@@ -1102,7 +1108,7 @@ func (s *server) handlePush(w http.ResponseWriter, r *http.Request) {
 		case "conflict":
 			conflicts = append(conflicts, conflictRow{c.Table, c.Key})
 		case "deleted":
-			// A replayed deletion acknowledges with its tombstone version —
+			// A replayed deletion acknowledges with its tombstone version -
 			// a real ordering boundary, never a zero a client could compare
 			// against a retained put (X02).
 			applied = append(applied, appliedRow{c.Table, c.Key, prior.version})
@@ -1130,7 +1136,7 @@ func (s *server) handlePush(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if state == opMismatched {
-			// Same id, different payload: refuse to ack — the client must
+			// Same id, different payload: refuse to ack - the client must
 			// re-queue this edit under a fresh operation id (R01).
 			conflicts = append(conflicts, conflictRow{c.Table, c.Key})
 			continue
@@ -1217,7 +1223,7 @@ func (s *server) handlePush(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Cross-row invariants (focused ⇔ one open session) cannot be enforced
-	// by per-row merges; repair them whenever tasks or sessions changed —
+	// by per-row merges; repair them whenever tasks or sessions changed -
 	// scoped to the touched tasks so a push never rescans the whole
 	// workspace (P05). A session tombstone hides its taskId, so that case
 	// falls back to a full repair.
