@@ -30,6 +30,7 @@ import { taskMatchesFilters, type BoardFilters } from "./filters";
 import { ProjectMenu } from "../projects/ProjectMenu";
 import { requestMove } from "./requestMove";
 import { nextOccurrenceDue } from "../../services/seriesModel";
+import { getSettings, updateSettings } from "../../services/settingsService";
 import { useNow } from "../../shared/hooks/useNow";
 import { type GhostData } from "./GhostCard";
 import { TaskCardContent, type TaskCardData } from "./TaskCard";
@@ -194,6 +195,8 @@ export function BoardPage() {
 
   // Ghosts: the next slot of each live series, projected (never stored).
   // They respect the active filters like any card would.
+  const settings = useLiveQuery(() => getSettings(), []);
+  const showGhosts = settings?.showGhostCards ?? true;
   const ghostNow = useNow(60_000);
   const ghosts = useMemo<GhostData[]>(() => {
     const out: GhostData[] = [];
@@ -471,7 +474,15 @@ export function BoardPage() {
               cards={columnIds[status]
                 .map((id) => cardById.get(id))
                 .filter((c) => c !== undefined)}
-              ghosts={status === "backlog" ? ghosts : undefined}
+              ghosts={status === "backlog" && showGhosts ? ghosts : undefined}
+              ghostToggle={
+                status === "backlog" && (templates ?? []).length > 0
+                  ? {
+                      shown: showGhosts,
+                      onToggle: () => void updateSettings({ showGhostCards: !showGhosts }),
+                    }
+                  : undefined
+              }
               autoAdd={autoAddColumn === status}
               onAutoAddHandled={() => setAutoAddColumn(undefined)}
             />

@@ -173,9 +173,12 @@ export interface AppSettings {
   celebrationsEnabled: boolean;
   backupReminderDays: 0 | 7 | 30 | 90;
   lastBackupAt?: string;
+  /** Whether the board previews each series' next occurrence as a ghost card. */
+  showGhostCards: boolean;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
   celebrationsEnabled: true,
   backupReminderDays: 0,
+  showGhostCards: true,
 };

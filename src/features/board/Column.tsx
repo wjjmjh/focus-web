@@ -25,6 +25,7 @@ import { ConfirmDialog } from "../../shared/components/Dialog";
 import { reportError } from "../../store/uiStore";
 import { NewTaskDialog } from "./NewTaskDialog";
 import { GhostCard, type GhostData } from "./GhostCard";
+import { PixelGhost } from "./PixelGhost";
 import { TaskCard, type TaskCardData } from "./TaskCard";
 
 
@@ -34,12 +35,22 @@ interface ColumnProps {
   cards: TaskCardData[];
   /** Upcoming-occurrence previews, rendered after the real cards. */
   ghosts?: GhostData[];
+  /** When set, the header shows the ghost-visibility toggle (Backlog only). */
+  ghostToggle?: { shown: boolean; onToggle: () => void };
   /** Set by the board when the keyboard shortcut requests a new task here. */
   autoAdd?: boolean;
   onAutoAddHandled?: () => void;
 }
 
-export function Column({ status, projectId, cards, ghosts, autoAdd, onAutoAddHandled }: ColumnProps) {
+export function Column({
+  status,
+  projectId,
+  cards,
+  ghosts,
+  ghostToggle,
+  autoAdd,
+  onAutoAddHandled,
+}: ColumnProps) {
   const { setNodeRef, isOver } = useDroppable({ id: status, data: { type: "column", status } });
   return (
     <section
@@ -61,6 +72,28 @@ export function Column({ status, projectId, cards, ghosts, autoAdd, onAutoAddHan
           {COLUMN_TITLES[status]}
         </h2>
         <span className="flex items-center gap-2 text-xs text-zinc-400">
+          {ghostToggle && (
+            <button
+              type="button"
+              onClick={ghostToggle.onToggle}
+              aria-pressed={ghostToggle.shown}
+              aria-label={
+                ghostToggle.shown ? "Hide upcoming repeat previews" : "Show upcoming repeat previews"
+              }
+              title={
+                ghostToggle.shown
+                  ? "Upcoming repeats are shown - click to hide the ghosts"
+                  : "Upcoming repeats are hidden - click to show the ghosts"
+              }
+              className={`rounded-md p-0.5 transition-colors ${
+                ghostToggle.shown
+                  ? "text-zinc-300 hover:text-zinc-100"
+                  : "text-zinc-600 opacity-60 hover:text-zinc-400 hover:opacity-100"
+              }`}
+            >
+              <PixelGhost className="h-4 w-4" />
+            </button>
+          )}
           {cards.length > 0 && <ArchiveAllButton status={status} cards={cards} />}
           {cards.length}
         </span>
