@@ -18,7 +18,14 @@ export function TodayPage() {
   const tasks = useLiveQuery(
     () =>
       db.tasks
-        .filter((t) => t.archivedAt === undefined && t.dueDate !== undefined && t.status !== "done")
+        .filter(
+          (t) =>
+            t.archivedAt === undefined &&
+            t.dueDate !== undefined &&
+            t.status !== "done" &&
+            // Series templates are hidden infrastructure, not due work.
+            t.recurrence === undefined,
+        )
         .toArray(),
     [],
   );

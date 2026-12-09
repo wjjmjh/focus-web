@@ -44,6 +44,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
       .filter(
         (t) =>
           t.archivedAt === undefined &&
+          t.recurrence === undefined &&
           (t.title.toLowerCase().includes(q) || t.tagIds.some((id) => tagIds.has(id))),
       )
       .limit(RESULT_LIMIT)

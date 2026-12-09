@@ -37,13 +37,16 @@ export interface TextCrdtElement {
 }
 
 /**
- * Repeat rule. The task carrying it is the TEMPLATE: its due date anchors
- * the schedule, and the materializer auto-creates one ordinary occurrence
- * task per schedule slot as the slot's date arrives. Ignored occurrences
- * simply pile up as overdue; removing the rule stops future spawning.
- * Occurrence ids are DETERMINISTIC (`<templateId>:<date>`), so two devices
- * spawning the same slot offline produce the same row identity and the
- * server merges them instead of duplicating.
+ * Repeat rule. The task carrying it is the series' hidden TEMPLATE: a
+ * machine-managed row that never appears in any list. Its due date anchors
+ * the schedule (the anchor is slot zero), and the materializer creates one
+ * ordinary occurrence task per slot as the slot's date arrives; the next
+ * future slot shows on the board as a computed ghost card. Ignored
+ * occurrences pile up as overdue; stopping the series archives the
+ * template and leaves its occurrences as normal tasks. Occurrence ids are
+ * DETERMINISTIC (`<templateId>:<date>`), so two devices spawning the same
+ * slot offline produce the same row identity and the server merges them
+ * instead of duplicating.
  */
 export interface TaskRecurrence {
   freq: "daily" | "weekly" | "monthly";
@@ -77,9 +80,9 @@ export interface Task {
   dueDate?: string;
   /** A focused task whose timer is paused: in the Focus column, no open session. */
   focusPaused?: boolean;
-  /** Repeat rule; this task is the template occurrences are spawned from. */
+  /** Repeat rule; only on the hidden template occurrences are spawned from. */
   recurrence?: TaskRecurrence;
-  /** On an occurrence: the template task it was spawned from. */
+  /** On an occurrence: the hidden template task behind its series. */
   recurringSourceId?: string;
   /**
    * On a template: date-only high-water mark of already-spawned slots.

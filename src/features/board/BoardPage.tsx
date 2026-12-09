@@ -29,6 +29,9 @@ import { SavedViews } from "./SavedViews";
 import { taskMatchesFilters, type BoardFilters } from "./filters";
 import { ProjectMenu } from "../projects/ProjectMenu";
 import { requestMove } from "./requestMove";
+import { nextOccurrenceDue } from "../../services/seriesModel";
+import { useNow } from "../../shared/hooks/useNow";
+import { type GhostData } from "./GhostCard";
 import { TaskCardContent, type TaskCardData } from "./TaskCard";
 
 /**
@@ -49,12 +52,23 @@ const EMPTY_COLUMNS: ColumnIds = { backlog: [], ready: [], focus: [], done: [] }
 export function BoardPage() {
   const { projectId = "" } = useParams();
   const project = useLiveQuery(async () => (await db.projects.get(projectId)) ?? null, [projectId]);
+  // Series templates are hidden infrastructure: the board shows only real
+  // occurrences, plus one computed ghost per series previewing its next slot.
   const tasks = useLiveQuery(
     () =>
       db.tasks
         .where("projectId")
         .equals(projectId)
-        .filter((t) => t.archivedAt === undefined)
+        .filter((t) => t.archivedAt === undefined && t.recurrence === undefined)
+        .toArray(),
+    [projectId],
+  );
+  const templates = useLiveQuery(
+    () =>
+      db.tasks
+        .where("projectId")
+        .equals(projectId)
+        .filter((t) => t.recurrence !== undefined && t.archivedAt === undefined)
         .toArray(),
     [projectId],
   );
@@ -67,7 +81,7 @@ export function BoardPage() {
       db.tasks
         .where("projectId")
         .equals(projectId)
-        .filter((t) => t.archivedAt !== undefined)
+        .filter((t) => t.archivedAt !== undefined && t.recurrence === undefined)
         .count(),
     [projectId],
   );
@@ -177,6 +191,20 @@ export function BoardPage() {
     (task: Task): boolean => taskMatchesFilters(task, filters, tagById),
     [filters, tagById],
   );
+
+  // Ghosts: the next slot of each live series, projected (never stored).
+  // They respect the active filters like any card would.
+  const ghostNow = useNow(60_000);
+  const ghosts = useMemo<GhostData[]>(() => {
+    const out: GhostData[] = [];
+    for (const template of templates ?? []) {
+      const dueDate = nextOccurrenceDue(template, ghostNow);
+      if (!dueDate) continue;
+      if (!matchesFilters({ ...template, dueDate, recurrence: undefined })) continue;
+      out.push({ template, dueDate });
+    }
+    return out.sort((a, b) => (a.dueDate < b.dueDate ? -1 : 1));
+  }, [templates, matchesFilters, ghostNow]);
 
   const cardById = useMemo(() => {
     const map = new Map<string, TaskCardData>();
@@ -443,6 +471,7 @@ export function BoardPage() {
               cards={columnIds[status]
                 .map((id) => cardById.get(id))
                 .filter((c) => c !== undefined)}
+              ghosts={status === "backlog" ? ghosts : undefined}
               autoAdd={autoAddColumn === status}
               onAutoAddHandled={() => setAutoAddColumn(undefined)}
             />

@@ -53,7 +53,7 @@ export function InsightsPage() {
       db.focusSessions.where("startedAt").aboveOrEqual(loadFromISO).toArray(),
       db.focusSessions.where("endedAt").aboveOrEqual(loadFromISO).toArray(),
       db.focusSessions.filter((s) => s.endedAt === undefined).toArray(),
-      db.tasks.toArray(),
+      db.tasks.filter((t) => t.recurrence === undefined).toArray(),
       db.projects.toArray(),
     ]);
     const byId = new Map([...startedIn, ...endedIn, ...open].map((s) => [s.id, s]));

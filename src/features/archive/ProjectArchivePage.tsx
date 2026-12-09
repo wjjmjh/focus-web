@@ -33,7 +33,9 @@ export function ProjectArchivePage() {
       db.tasks
         .where("projectId")
         .equals(projectId)
-        .filter((t) => t.archivedAt !== undefined)
+        // Stopped series park their hidden template as archived; it is
+        // machine bookkeeping, not a task anyone archived.
+        .filter((t) => t.archivedAt !== undefined && t.recurrence === undefined)
         .toArray()
         .then((list) =>
           list.sort((a, b) => Date.parse(b.archivedAt!) - Date.parse(a.archivedAt!)),

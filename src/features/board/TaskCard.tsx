@@ -17,7 +17,6 @@ import {
 } from "../../services/focusService";
 import { archiveTask, deleteTask, restoreTask } from "../../services/taskService";
 import { dueState, formatDuration } from "../../shared/utils/time";
-import { recurrenceLabel } from "../../services/recurrence";
 import { lastDragEndedAt, reportError, useUiStore } from "../../store/uiStore";
 
 export interface TaskCardData {
@@ -219,28 +218,19 @@ export function TaskCardContent({
           ))}
         </div>
       )}
-      {(due || task.recurrence || task.recurringSourceId || sessions.length > 0 || attachmentCount > 0 || paused) && (
+      {(due || task.recurringSourceId || sessions.length > 0 || attachmentCount > 0 || paused) && (
         <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-zinc-500">
           {due && (
             <span className={due.overdue ? "font-semibold text-red-400" : ""}>{due.label}</span>
           )}
-          {(task.recurrence || task.recurringSourceId) && (
-            // Visual grammar: the template (the source of the series) gets
-            // an emerald repeat mark; an auto-created occurrence a neutral
-            // one. Cards stay quiet - the explicit wording lives in the
-            // panel, where there is room for it.
+          {task.recurringSourceId && (
+            // Cards stay quiet: one glyph marks series membership; the
+            // wording lives in the panel, where there is room for it.
             <span
-              title={
-                task.recurrence
-                  ? `${recurrenceLabel(task.recurrence)} - this task creates the copies`
-                  : "Auto-created by a repeating task - open to manage it"
-              }
+              title="Part of a repeating series - open to edit it or the series"
               className="inline-flex items-center"
             >
-              <Repeat
-                className={`h-3 w-3 ${task.recurrence ? "text-emerald-500/80" : ""}`}
-                aria-label={task.recurrence ? recurrenceLabel(task.recurrence) : "Auto-created from a repeating task"}
-              />
+              <Repeat className="h-3 w-3" aria-label="Part of a repeating series" />
             </span>
           )}
           {sessions.length > 0 &&

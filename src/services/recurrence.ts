@@ -1,12 +1,11 @@
 import type { TaskRecurrence } from "../shared/types";
-import { serverNow } from "./clock";
 
 /**
  * Recurrence schedule math, all pure functions of (rule, anchor, today).
- * The template's due date anchors a fixed grid - anchor + k*interval -
- * so every device derives the identical slot dates, which (with
- * deterministic occurrence ids) is what makes uncoordinated spawning
- * duplicate-free.
+ * The series anchor date defines a fixed grid - anchor + k*interval, k >= 0
+ * (the anchor itself is slot zero) - so every device derives the identical
+ * slot dates, which (with deterministic occurrence ids) is what makes
+ * uncoordinated spawning duplicate-free.
  */
 
 /** Local date-only string for a Date, matching the dueDate format. */
@@ -20,6 +19,19 @@ export function localDateOnly(d: Date): string {
 function splitDue(due: string): { date: string; time: string } {
   const t = due.indexOf("T");
   return t === -1 ? { date: due, time: "" } : { date: due.slice(0, t), time: due.slice(t) };
+}
+
+/** The "T09:30:00" part of a due value, or "" for all-day dues. */
+export function timeSuffix(due: string | undefined): string {
+  if (!due) return "";
+  const t = due.indexOf("T");
+  return t === -1 ? "" : due.slice(t);
+}
+
+/** The local date one day before a date-only string. */
+export function dayBefore(date: string): string {
+  const [y, m, d] = date.split("-").map(Number);
+  return localDateOnly(new Date(y, m - 1, d - 1));
 }
 
 function stepDate(date: string, rule: TaskRecurrence): string {
@@ -40,33 +52,15 @@ function stepDate(date: string, rule: TaskRecurrence): string {
   return localDateOnly(next);
 }
 
-/**
- * The due date after completing an occurrence: at least one step from the
- * current due, then further steps until the date lies strictly after
- * `today` (an overdue task catches up; it never reschedules into the past).
- * A time-of-day suffix on the due is preserved.
- */
-export function nextOccurrence(
-  rule: TaskRecurrence,
-  fromDue: string,
-  today: Date = new Date(serverNow()),
-): string {
-  const interval = Math.max(1, Math.floor(rule.interval));
-  const safeRule: TaskRecurrence = { freq: rule.freq, interval };
-  const { date, time } = splitDue(fromDue);
-  const todayDate = localDateOnly(today);
-  let next = stepDate(date, safeRule);
-  for (let i = 0; next <= todayDate && i < 1000; i++) {
-    next = stepDate(next, safeRule);
-  }
-  return next + time;
+function safeRuleOf(rule: TaskRecurrence): TaskRecurrence {
+  return { freq: rule.freq, interval: Math.max(1, Math.floor(rule.interval)) };
 }
 
 /**
  * The schedule slots strictly after `afterDate` and no later than
- * `throughDate` (both date-only), walking the grid anchored at the
- * template's due date. This is what the materializer spawns from: the
- * anchor defines the rhythm, `afterDate` is the high-water mark of slots
+ * `throughDate` (both date-only), walking the grid anchored at the series'
+ * anchor due date - the anchor itself is the first slot. This is what the
+ * materializer spawns from: `afterDate` is the high-water mark of slots
  * already handled, `throughDate` is today.
  */
 export function occurrencesBetween(
@@ -75,16 +69,34 @@ export function occurrencesBetween(
   afterDate: string,
   throughDate: string,
 ): string[] {
-  const interval = Math.max(1, Math.floor(rule.interval));
-  const safeRule: TaskRecurrence = { freq: rule.freq, interval };
+  const safeRule = safeRuleOf(rule);
   const { date } = splitDue(anchorDue);
   const slots: string[] = [];
-  let slot = stepDate(date, safeRule);
+  let slot = date;
   for (let i = 0; slot <= throughDate && i < 1000; i++) {
     if (slot > afterDate) slots.push(slot);
     slot = stepDate(slot, safeRule);
   }
   return slots;
+}
+
+/**
+ * The first slot strictly after `afterDate` on the grid anchored at
+ * `anchorDue` - the date the series produces next. Returns a date-only
+ * string; undefined only if the walk overruns its safety cap.
+ */
+export function nextSlotAfter(
+  rule: TaskRecurrence,
+  anchorDue: string,
+  afterDate: string,
+): string | undefined {
+  const safeRule = safeRuleOf(rule);
+  let slot = splitDue(anchorDue).date;
+  for (let i = 0; i < 1000; i++) {
+    if (slot > afterDate) return slot;
+    slot = stepDate(slot, safeRule);
+  }
+  return undefined;
 }
 
 const FREQ_NOUN: Record<TaskRecurrence["freq"], string> = {

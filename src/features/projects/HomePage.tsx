@@ -32,7 +32,11 @@ interface ProjectStats {
 export function HomePage() {
   const navigate = useNavigate();
   const projects = useLiveQuery(() => db.projects.toArray(), []);
-  const tasks = useLiveQuery(() => db.tasks.filter((t) => t.archivedAt === undefined).toArray(), []);
+  const tasks = useLiveQuery(
+    // Series templates are hidden infrastructure; they never count as tasks.
+    () => db.tasks.filter((t) => t.archivedAt === undefined && t.recurrence === undefined).toArray(),
+    [],
+  );
   const sessions = useLiveQuery(() => db.focusSessions.toArray(), []);
 
   // Only tags referenced by projects - never the whole tag table.

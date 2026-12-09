@@ -24,6 +24,7 @@ async function archiveTasksWithUndo(ids: string[]): Promise<void> {
 import { ConfirmDialog } from "../../shared/components/Dialog";
 import { reportError } from "../../store/uiStore";
 import { NewTaskDialog } from "./NewTaskDialog";
+import { GhostCard, type GhostData } from "./GhostCard";
 import { TaskCard, type TaskCardData } from "./TaskCard";
 
 
@@ -31,12 +32,14 @@ interface ColumnProps {
   status: TaskStatus;
   projectId: string;
   cards: TaskCardData[];
+  /** Upcoming-occurrence previews, rendered after the real cards. */
+  ghosts?: GhostData[];
   /** Set by the board when the keyboard shortcut requests a new task here. */
   autoAdd?: boolean;
   onAutoAddHandled?: () => void;
 }
 
-export function Column({ status, projectId, cards, autoAdd, onAutoAddHandled }: ColumnProps) {
+export function Column({ status, projectId, cards, ghosts, autoAdd, onAutoAddHandled }: ColumnProps) {
   const { setNodeRef, isOver } = useDroppable({ id: status, data: { type: "column", status } });
   return (
     <section
@@ -66,6 +69,9 @@ export function Column({ status, projectId, cards, autoAdd, onAutoAddHandled }: 
         <div className="flex min-h-8 flex-1 flex-col gap-2 overflow-y-auto p-1">
           {cards.map((card) => (
             <TaskCard key={card.task.id} data={card} />
+          ))}
+          {(ghosts ?? []).map((g) => (
+            <GhostCard key={g.template.id} ghost={g} />
           ))}
         </div>
       </SortableContext>

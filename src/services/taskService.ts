@@ -19,6 +19,7 @@ import { applyTextEdit, crdtFromText, mergeCrdt, textOf } from "./textCrdt";
 import { closeSessionsForTask, openSession } from "./focusService";
 import { deleteAttachment } from "./attachmentService";
 import { localDateOnly } from "./recurrence";
+import { buildSeriesTemplate } from "./seriesModel";
 
 function boardTasksQuery(projectId: string, status: TaskStatus) {
   return db.tasks
@@ -68,7 +69,6 @@ export async function createTask(
         : extras.recurrence
           ? { dueDate: localDateOnly(new Date()) }
           : {}),
-      ...(extras.recurrence ? { recurrence: extras.recurrence } : {}),
       tagIds: extras.tagIds ?? [],
       ...(extras.tagIds?.length ? { tagClocks: seedTagClocks(extras.tagIds) } : {}),
       sortOrder: orderForAppend(column.map((t) => t.sortOrder)),
@@ -76,6 +76,14 @@ export async function createTask(
       updatedAt: now,
       ...(status === "done" ? { completedAt: now } : {}),
     };
+    if (extras.recurrence) {
+      // A repeating task is born as TWO rows: this visible task is the
+      // series' first occurrence, and a hidden template behind it carries
+      // the schedule and the defaults future occurrences copy.
+      const template = buildSeriesTemplate(task, extras.recurrence, task.dueDate!);
+      task.recurringSourceId = template.id;
+      await db.tasks.add(template);
+    }
     await db.tasks.add(task);
     await db.taskActivities.add(activityRecord(task.id, "created"));
     if (status === "focus") {
@@ -173,18 +181,6 @@ export async function updateTask(id: string, patch: TaskPatch): Promise<void> {
     }
     await db.tasks.update(id, update);
   });
-}
-
-/**
- * Clears the repeat rule driving this task's series - from anywhere in the
- * series: on a template its own rule, on a spawned occurrence the
- * template's. The one-click "Stop repeating" path, so nobody has to dig
- * the template out of Done first.
- */
-export async function stopRecurrenceFor(task: Task): Promise<void> {
-  const templateId = task.recurrence !== undefined ? task.id : task.recurringSourceId;
-  if (!templateId) return;
-  await updateTask(templateId, { recurrence: null });
 }
 
 export interface MoveResult {
