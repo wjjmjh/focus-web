@@ -258,12 +258,14 @@ export async function archiveTasks(taskIds: string[]): Promise<void> {
       const task = await db.tasks.get(id);
       if (!task || task.archivedAt !== undefined) continue;
       if (task.status === "focus") {
+        // Archiving keeps the column, so a focused task is parked paused:
+        // the clock must stop, and restore puts it back in Focus to resume.
         await closeSessionsForTask(id);
       }
       await db.tasks.update(id, {
         archivedAt: now,
         updatedAt: now,
-        ...(task.status === "focus" ? { status: "done" as const, completedAt: now } : {}),
+        ...(task.status === "focus" ? { focusPaused: true } : {}),
       });
       await db.taskActivities.add(activityRecord(id, "archived"));
     }

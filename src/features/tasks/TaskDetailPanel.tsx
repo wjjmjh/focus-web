@@ -410,7 +410,7 @@ export function TaskDetailPanel({ taskId }: { taskId: string }) {
                 }
                 className="rounded-lg bg-white px-2.5 py-1 text-xs font-medium text-zinc-900 hover:bg-zinc-300"
               >
-                Restore
+                Restore to {COLUMN_TITLES[task.status]}
               </button>
             </div>
           )}
@@ -621,7 +621,7 @@ export function TaskDetailPanel({ taskId }: { taskId: string }) {
           </Field>
 
           <div className="flex gap-2 border-t border-edge-soft pt-4">
-            {task.status === "done" && task.archivedAt === undefined && (
+            {!isTemplate && task.archivedAt === undefined && (
               <button
                 type="button"
                 onClick={() => {

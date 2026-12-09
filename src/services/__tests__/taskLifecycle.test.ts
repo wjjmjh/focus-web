@@ -87,6 +87,40 @@ describe("task lifecycle", () => {
     expect(restored.status).toBe("done");
   });
 
+  it("archives from any column and restores back to that column", async () => {
+    const project = await seedProject();
+    const backlog = await seedTask(project.id, "In backlog", "backlog");
+    const ready = await seedTask(project.id, "In ready", "ready");
+    const focus = await seedTask(project.id, "In focus", "ready");
+    await moveTask(focus.id, "focus");
+
+    await archiveTasks([backlog.id, ready.id, focus.id]);
+    for (const id of [backlog.id, ready.id, focus.id]) {
+      expect((await db.tasks.get(id))!.archivedAt).toBeDefined();
+    }
+    // Archiving never fabricates a completion.
+    expect((await db.tasks.get(focus.id))!.completedAt).toBeUndefined();
+
+    await restoreTask(backlog.id);
+    await restoreTask(ready.id);
+    await restoreTask(focus.id);
+
+    expect((await db.tasks.get(backlog.id))!.status).toBe("backlog");
+    expect((await db.tasks.get(ready.id))!.status).toBe("ready");
+    const restoredFocus = (await db.tasks.get(focus.id))!;
+    expect(restoredFocus.status).toBe("focus");
+    // Back in Focus but paused: the clock stopped at archive time and
+    // only a deliberate resume restarts it.
+    expect(restoredFocus.focusPaused).toBe(true);
+    expect(
+      await db.focusSessions
+        .where("taskId")
+        .equals(focus.id)
+        .filter((s) => s.endedAt === undefined)
+        .count(),
+    ).toBe(0);
+  });
+
   it("deleting a task removes sessions and activities", async () => {
     const project = await seedProject();
     const task = await seedTask(project.id, "Task", "ready");

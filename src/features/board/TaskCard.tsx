@@ -150,27 +150,25 @@ export function TaskCardContent({
             <RotateCcw className="h-3.5 w-3.5" />
           </CardIconButton>
         )}
-        {task.status === "done" && (
-          <CardIconButton
-            label={`Archive ${task.title}`}
-            onAct={() =>
-              void archiveTask(task.id)
-                .then(() =>
-                  useUiStore.getState().showNotice({
-                    message: "Task archived",
-                    actionLabel: "Undo",
-                    onAction: () =>
-                      void restoreTask(task.id).catch((err) =>
-                        reportError(err, "The task could not be restored."),
-                      ),
-                  }),
-                )
-                .catch((err) => reportError(err, "The task could not be archived."))
-            }
-          >
-            <Archive className="h-3.5 w-3.5" />
-          </CardIconButton>
-        )}
+        <CardIconButton
+          label={`Archive ${task.title}`}
+          onAct={() =>
+            void archiveTask(task.id)
+              .then(() =>
+                useUiStore.getState().showNotice({
+                  message: "Task archived",
+                  actionLabel: "Undo",
+                  onAction: () =>
+                    void restoreTask(task.id).catch((err) =>
+                      reportError(err, "The task could not be restored."),
+                    ),
+                }),
+              )
+              .catch((err) => reportError(err, "The task could not be archived."))
+          }
+        >
+          <Archive className="h-3.5 w-3.5" />
+        </CardIconButton>
         <CardIconButton
           label={`Delete ${task.title}`}
           destructive

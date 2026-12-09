@@ -122,7 +122,7 @@ describe("focus behaviour", () => {
     expect(await openSessions()).toHaveLength(2);
   });
 
-  it("archiving a focused task closes its session and marks it done", async () => {
+  it("archiving a focused task closes its session and parks it paused in Focus", async () => {
     const project = await seedProject();
     const task = await seedTask(project.id, "Task", "ready");
     await moveTask(task.id, "focus");
@@ -132,8 +132,9 @@ describe("focus behaviour", () => {
     expect(await openSessions()).toHaveLength(0);
     const archived = (await db.tasks.get(task.id))!;
     expect(archived.archivedAt).toBeDefined();
-    expect(archived.status).toBe("done");
-    expect(archived.completedAt).toBeDefined();
+    expect(archived.status).toBe("focus");
+    expect(archived.focusPaused).toBe(true);
+    expect(archived.completedAt).toBeUndefined();
   });
 
   it("getCurrentFocuses returns every focused task with its running session", async () => {

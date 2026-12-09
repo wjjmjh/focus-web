@@ -61,7 +61,7 @@ export function Column({ status, projectId, cards, ghosts, autoAdd, onAutoAddHan
           {COLUMN_TITLES[status]}
         </h2>
         <span className="flex items-center gap-2 text-xs text-zinc-400">
-          {status === "done" && cards.length > 0 && <ArchiveAllButton cards={cards} />}
+          {cards.length > 0 && <ArchiveAllButton status={status} cards={cards} />}
           {cards.length}
         </span>
       </div>
@@ -85,7 +85,7 @@ export function Column({ status, projectId, cards, ghosts, autoAdd, onAutoAddHan
   );
 }
 
-function ArchiveAllButton({ cards }: { cards: TaskCardData[] }) {
+function ArchiveAllButton({ status, cards }: { status: TaskStatus; cards: TaskCardData[] }) {
   const [confirming, setConfirming] = useState(false);
   const count = cards.length;
   return (
@@ -99,8 +99,8 @@ function ArchiveAllButton({ cards }: { cards: TaskCardData[] }) {
       </button>
       {confirming && (
         <ConfirmDialog
-          title="Archive all Done tasks?"
-          body={`${count} ${count === 1 ? "task" : "tasks"} will be archived. They stay searchable in the Archive with their focus history and attachments.`}
+          title={`Archive all ${COLUMN_TITLES[status]} tasks?`}
+          body={`${count} ${count === 1 ? "task" : "tasks"} will be archived. They stay searchable in the Archive with their focus history and attachments, and restoring puts them back in ${COLUMN_TITLES[status]}.`}
           confirmLabel="Archive"
           onConfirm={() => {
             setConfirming(false);

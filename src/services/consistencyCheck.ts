@@ -7,7 +7,7 @@ import { positionBetween } from "./textCrdt";
  * Startup invariant check and repair:
  *  - every non-archived task with status "focus" has exactly one open session
  *  - every open FocusSession belongs to a non-archived focused task
- *  - archived tasks are never focused
+ *  - archived focused tasks are paused (archiving parks them; the clock stops)
  *  - done tasks have completedAt
  */
 /**
@@ -52,15 +52,17 @@ export async function runConsistencyCheck(): Promise<string[]> {
       });
     };
 
-    // Archived tasks can never be focused.
+    // An archived focused task keeps its column for restore, but its clock
+    // must be stopped: it is parked as paused. (Open sessions on it are
+    // closed below as orphans.)
     const archivedFocused = await db.tasks
       .where("status")
       .equals("focus")
-      .filter((t) => t.archivedAt !== undefined)
+      .filter((t) => t.archivedAt !== undefined && t.focusPaused !== true)
       .toArray();
     for (const t of archivedFocused) {
-      await db.tasks.update(t.id, { status: "done", completedAt: t.completedAt ?? now });
-      repairs.push(`Archived task "${t.title}" was marked as focused; moved to done.`);
+      await db.tasks.update(t.id, { focusPaused: true });
+      repairs.push(`Archived task "${t.title}" was still running; paused it.`);
     }
 
     const focusedTasks = await db.tasks

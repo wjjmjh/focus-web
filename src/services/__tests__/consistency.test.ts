@@ -81,7 +81,7 @@ describe("startup consistency check", () => {
     expect(open[0].taskId).toBe(task.id);
   });
 
-  it("repairs archived tasks marked as focused", async () => {
+  it("pauses archived tasks still marked as running in focus", async () => {
     const project = await seedProject();
     const task = await seedTask(project.id, "Task", "ready");
     await moveTask(task.id, "focus");
@@ -90,8 +90,9 @@ describe("startup consistency check", () => {
     await runConsistencyCheck();
 
     const repaired = (await db.tasks.get(task.id))!;
-    expect(repaired.status).toBe("done");
-    expect(repaired.completedAt).toBeDefined();
+    expect(repaired.status).toBe("focus");
+    expect(repaired.focusPaused).toBe(true);
+    expect(repaired.completedAt).toBeUndefined();
     expect(await openSessions()).toHaveLength(0);
   });
 

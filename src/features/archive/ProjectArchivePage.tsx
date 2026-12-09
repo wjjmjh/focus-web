@@ -13,6 +13,7 @@ import type { Tag, Task } from "../../shared/types";
 import { formatDuration } from "../../shared/utils/time";
 import { reportError, useUiStore } from "../../store/uiStore";
 import { ActiveFilterChips, FilterBar } from "../board/FilterBar";
+import { COLUMN_TITLES } from "../board/columns";
 import { EMPTY_FILTERS, taskMatchesFilters, type BoardFilters } from "../board/filters";
 
 const PAGE_SIZE = 50;
@@ -169,7 +170,7 @@ export function ProjectArchivePage() {
         {visible.length === 0 && (
           <p className="mt-4 text-sm text-zinc-500">
             {(archived ?? []).length === 0
-              ? "Nothing archived yet. Completed tasks can be archived from the Done column."
+              ? "Nothing archived yet. Any task can be archived from its card or its details; restoring puts it back in its column."
               : "No archived tasks match these filters."}
           </p>
         )}
@@ -256,11 +257,17 @@ function ArchivedRow({
       className="group flex cursor-pointer items-center gap-3 rounded-lg border border-edge bg-card px-4 py-2.5 hover:border-zinc-600"
     >
       <div className="min-w-0 flex-1">
-        <p className="truncate text-sm font-medium text-zinc-200">✓ {t.title}</p>
+        <p className="truncate text-sm font-medium text-zinc-200">
+          {t.status === "done" ? "✓ " : ""}
+          {t.title}
+        </p>
         {t.description && (
           <p className="mt-0.5 truncate text-xs text-zinc-500">{t.description}</p>
         )}
         <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-zinc-500">
+          <span className="rounded bg-white/5 px-1.5 py-0.5 font-medium text-zinc-400">
+            {COLUMN_TITLES[t.status]}
+          </span>
           <PriorityBadge priority={t.priority} />
           {t.dueDate && <span>Was due {format(parseISO(t.dueDate), "d MMM yyyy")}</span>}
           {focusMs > 0 && <span>{formatDuration(focusMs)} focused</span>}
@@ -285,6 +292,7 @@ function ArchivedRow({
             reportError(err, "The task could not be restored."),
           );
         }}
+        title={`Restore to ${COLUMN_TITLES[t.status]}`}
         className="invisible flex items-center gap-1 rounded-lg px-2 py-1 text-sm text-zinc-400 hover:bg-white/5 group-hover:visible group-focus-within:visible pointer-coarse:visible"
       >
         <ArchiveRestore className="h-4 w-4" aria-hidden />
