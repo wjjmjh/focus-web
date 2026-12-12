@@ -23,6 +23,73 @@ describe("midpoint", () => {
   });
 });
 
+describe("position growth (server rejects positions over 10k chars)", () => {
+  const maxPosLen = (doc: ReturnType<typeof crdtFromText>) =>
+    Math.max(...doc.map((el) => el.p.length));
+
+  it("keeps positions flat when converting a long legacy description", () => {
+    const doc = crdtFromText("x".repeat(5000));
+    // Old chained-midpoint conversion crossed 200 chars at ~1k characters.
+    expect(maxPosLen(doc)).toBeLessThanOrEqual(12);
+    expect(textOf(doc)).toBe("x".repeat(5000));
+  });
+
+  it("crdtFromText is deterministic and strictly ordered", () => {
+    const text = "deterministic legacy conversion";
+    const a = crdtFromText(text);
+    const b = crdtFromText(text);
+    expect(a).toEqual(b);
+    for (let i = 1; i < a.length; i++) expect(a[i].p > a[i - 1].p).toBe(true);
+  });
+
+  it("gives a long paste positions as flat as a single character", () => {
+    let doc = crdtFromText("intro");
+    doc = applyTextEdit(doc, "intro", "intro" + "y".repeat(2000));
+    expect(textOf(doc)).toBe("intro" + "y".repeat(2000));
+    // base + 3-digit run index + 14-char unique suffix, with margin.
+    expect(maxPosLen(doc)).toBeLessThanOrEqual(30);
+  });
+
+  it("keeps positions short across hundreds of end-of-text edits", () => {
+    let text = "note";
+    let doc = crdtFromText(text);
+    for (let i = 0; i < 300; i++) {
+      const next = text + "abc"[i % 3];
+      doc = applyTextEdit(doc, text, next);
+      text = next;
+    }
+    expect(textOf(doc)).toBe(text);
+    // Old allocator grew ~1 char per ~5.6 appends (~68 chars by now); the
+    // raise-a-digit allocator grows ~1 char per 36 appends.
+    expect(maxPosLen(doc)).toBeLessThanOrEqual(40);
+  });
+
+  it("refuses inserts once accumulated edit history outgrows a sync record", () => {
+    // Write MAX_TEXT_CHARS, delete it all (tombstones stay), then refill:
+    // the document now holds ~200k elements of history behind empty text.
+    const full = "x".repeat(100_000);
+    let doc = crdtFromText(full);
+    doc = applyTextEdit(doc, full, "");
+    expect(textOf(doc)).toBe("");
+    expect(() => applyTextEdit(doc, "", full)).toThrow(/edit history/);
+    // Deletions (and no-ops) must stay possible so the document is reducible.
+    expect(() => applyTextEdit(doc, "", "")).not.toThrow();
+  });
+
+  it("keeps positions short when repeatedly typing at the same mid-document spot", () => {
+    let text = "start|end";
+    let doc = crdtFromText(text);
+    for (let i = 0; i < 300; i++) {
+      const cut = text.indexOf("|");
+      const next = text.slice(0, cut) + "ab"[i % 2] + text.slice(cut);
+      doc = applyTextEdit(doc, text, next);
+      text = next;
+    }
+    expect(textOf(doc)).toBe(text);
+    expect(maxPosLen(doc)).toBeLessThanOrEqual(40);
+  });
+});
+
 describe("text CRDT", () => {
   it("round-trips text", () => {
     const doc = crdtFromText("Hello, world");

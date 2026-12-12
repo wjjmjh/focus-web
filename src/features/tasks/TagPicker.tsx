@@ -113,6 +113,7 @@ export function TagListEditor({
       <input
         value={input}
         onChange={(e) => setInput(e.target.value)}
+        maxLength={200}
         onKeyDown={(e) => {
           if (e.key === "Enter") {
             e.preventDefault();

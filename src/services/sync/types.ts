@@ -55,6 +55,13 @@ export interface InflightRequest {
   changes: Change[];
   /** Queue rows this request carries; deleted only on acknowledgement. */
   seqs: number[];
+  /**
+   * Queue rows behind each entry of `changes` (coalescing can fold several
+   * rows into one change). Lets a rejection that names invalid change
+   * indices quarantine only those rows instead of the whole push. Absent
+   * on requests frozen by older builds.
+   */
+  sources?: number[][];
   generation: number;
 }
 

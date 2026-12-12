@@ -379,6 +379,7 @@ export function TaskDetailPanel({ taskId }: { taskId: string }) {
           <textarea
             value={title}
             rows={2}
+            maxLength={2000}
             onChange={(e) => onTitleChange(e.target.value)}
             onBlur={commitTitle}
             aria-label="Task title"
@@ -573,6 +574,7 @@ export function TaskDetailPanel({ taskId }: { taskId: string }) {
             <textarea
               value={description}
               rows={4}
+              maxLength={100000}
               onChange={(e) => onDescriptionChange(e.target.value)}
               onBlur={commitDescription}
               placeholder="Add a description..."

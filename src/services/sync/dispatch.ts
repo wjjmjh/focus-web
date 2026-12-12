@@ -134,6 +134,29 @@ function coalesceRows(rows: OutboxRow[]): { compact: Change[]; sources: number[]
   return { compact: entries.map((e) => e.change), sources: entries.map((e) => e.seqs) };
 }
 
+/**
+ * Rows to set aside for a rejected push: the rows behind the server-named
+ * invalid changes, widened to their whole transaction groups (C02 - a group
+ * must never apply in part). Falls back to every row the request carried
+ * when the response names nothing usable (an older server, or indices that
+ * point nowhere), so a rejected push always quarantines something and the
+ * flush loop cannot spin on the same poison.
+ */
+async function poisonedSeqs(request: InflightRequest, indices: unknown): Promise<number[]> {
+  const { sources } = request;
+  if (!sources || !Array.isArray(indices)) return request.seqs;
+  const direct = new Set<number>();
+  for (const i of indices) {
+    if (typeof i === "number" && sources[i]) for (const seq of sources[i]) direct.add(seq);
+  }
+  if (direct.size === 0) return request.seqs;
+  const rows = await db._outbox.where("seq").anyOf(request.seqs).toArray();
+  const groups = new Set(rows.filter((r) => direct.has(r.seq!)).map((r) => r.groupId));
+  return rows
+    .filter((r) => direct.has(r.seq!) || groups.has(r.groupId))
+    .map((r) => r.seq!);
+}
+
 async function refreshPendingStatus(userId: string): Promise<void> {
   const pendingCount = await pendingCountFor(userId);
   reportSync({
@@ -167,6 +190,7 @@ async function nextInflight(userId: string): Promise<InflightRequest | undefined
     userId,
     changes: compact,
     seqs: sources.flat(),
+    sources,
     generation: currentGeneration,
   };
   // Persisted BEFORE the send: if the response is lost, the retry resends
@@ -391,10 +415,15 @@ export async function flush(): Promise<FlushOutcome> {
         if (res.status === 400) {
           // The server rejected the payload outright. Retrying identical
           // bytes can never succeed - quarantine instead of wedging the
-          // queue forever, and surface it (never silent loss).
-          await quarantineRows(request.seqs);
+          // queue forever, and surface it (never silent loss). When the
+          // server names the invalid changes, set aside only their rows
+          // (whole transaction groups - C02) so innocent co-batched work
+          // is pushed again on the next loop instead of quarantined.
+          const body = (await res.json().catch(() => ({}))) as { indices?: unknown };
+          const poisoned = await poisonedSeqs(request, body.indices);
+          await quarantineRows(poisoned);
           await db._inflight.delete(userId);
-          onQuarantine?.(request.seqs.length, "rejected");
+          onQuarantine?.(poisoned.length, "rejected");
           continue;
         }
         if (res.status === 409) {

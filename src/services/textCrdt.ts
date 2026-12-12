@@ -33,6 +33,31 @@ let seq = 0;
 /** Documents larger than this refuse further edits instead of degrading. */
 export const MAX_TEXT_CHARS = 100_000;
 
+/**
+ * Tombstones never leave the document (resurrection-safety of the merge),
+ * so lifetime editing grows it past the visible text. Inserts are refused
+ * once the element count or serialized size nears what a sync record may
+ * carry (8MiB server-side); deletions stay possible. These bounds keep
+ * every honest document pushable - the alternative is a rejected push and
+ * a quarantined task.
+ */
+export const MAX_DOC_ELEMENTS = 200_000;
+// A fresh MAX_TEXT_CHARS document serializes to ~2.9M UTF-16 units, so the
+// ceiling sits well above that but under the server record bound (JSON here
+// is mostly ASCII, so UTF-8 bytes stay close to units: ~5MB < 8MiB).
+const MAX_DOC_JSON_UNITS = 4_500_000;
+
+function assertDocBounds(doc: TextCrdtElement[]): void {
+  if (doc.length > MAX_DOC_ELEMENTS) {
+    throw new Error("This description has too much edit history to be saved.");
+  }
+  // Serialization is the costly check; below 10k elements even worst-case
+  // positions cannot reach the limit, so skip it for ordinary documents.
+  if (doc.length > 10_000 && JSON.stringify(doc).length > MAX_DOC_JSON_UNITS) {
+    throw new Error("This description has too much edit history to be saved.");
+  }
+}
+
 function uniqueSuffix(): string {
   seq += 1;
   return SITE + seq.toString(36).padStart(4, "0");
@@ -46,22 +71,35 @@ function uniqueSuffix(): string {
 export function midpoint(a: string, b: string): string {
   if (b !== "" && a >= b) throw new Error(`midpoint: bounds out of order (${a} >= ${b})`);
   let prefix = "";
-  let upper = b;
-  for (let i = 0; ; i++) {
-    const da = i < a.length ? DIGITS.indexOf(a[i]) : 0;
-    const db = upper !== "" && i < upper.length ? DIGITS.indexOf(upper[i]) : DIGITS.length;
-    if (db - da > 1) {
-      return prefix + DIGITS[Math.floor((da + db) / 2)];
-    }
-    if (db - da === 1) {
-      // Adjacent digits: keep a's digit; below-b is then guaranteed by this
-      // position, so only "greater than the rest of a" remains to satisfy.
+  let from = 0;
+  if (b !== "") {
+    for (let i = 0; ; i++) {
+      const da = i < a.length ? DIGITS.indexOf(a[i]) : 0;
+      const db = i < b.length ? DIGITS.indexOf(b[i]) : DIGITS.length;
+      if (db - da > 1) {
+        return prefix + DIGITS[Math.floor((da + db) / 2)];
+      }
       prefix += DIGITS[da];
-      upper = "";
-      continue;
+      if (db - da === 1) {
+        // Adjacent digits: keep a's digit; below-b is then guaranteed by this
+        // position, so only "greater than the rest of a" remains to satisfy.
+        from = i + 1;
+        break;
+      }
     }
-    prefix += DIGITS[da];
   }
+  // Only the lower bound constrains us. Raise the first raisable digit of
+  // a's remainder: the result then beats `a` (and every extension of `a`)
+  // at that digit while staying as short as possible. Picking a digit
+  // *between* a's and the top instead (as this used to) converges on 'z'
+  // and then grows an all-'z' prefix by one character every few appends,
+  // which is how end-of-text edits once pushed positions past server bounds.
+  for (let j = from; j < a.length; j++) {
+    const d = DIGITS.indexOf(a[j]);
+    if (d < DIGITS.length - 1) return prefix + a.slice(from, j) + DIGITS[d + 1];
+  }
+  // a's remainder is empty or all 'z': extend with a middle digit.
+  return prefix + a.slice(from) + DIGITS[18];
 }
 
 function allocBetween(left: string, right: string): string {
@@ -89,19 +127,21 @@ export function textOf(doc: TextCrdtElement[]): string {
  * Deterministic: positions depend only on the text, never on the device, so
  * two replicas independently converting the same legacy description produce
  * identical elements and merging them cannot duplicate the text (C08).
+ *
+ * Positions are "i" + fixed-width base-36 index + "0legacy": flat, so even
+ * a MAX_TEXT_CHARS conversion stays a dozen characters per position
+ * (chaining midpoint per character, as this used to, crossed server bounds
+ * at ~1k characters of text). The width is derived from the text length,
+ * which both replicas share, keeping the C08 determinism.
  */
 export function crdtFromText(text: string): TextCrdtElement[] {
   assertTextSize(text);
-  const doc: TextCrdtElement[] = [];
-  let left = "";
-  let index = 0;
-  for (const ch of text) {
-    const p = midpoint(left, "") + "0legacy" + index.toString(36).padStart(6, "0");
-    doc.push({ p, c: ch });
-    left = p;
-    index++;
-  }
-  return doc;
+  const chars = [...text];
+  const width = Math.max(0, chars.length - 1).toString(36).length;
+  return chars.map((ch, index) => ({
+    p: "i" + index.toString(36).padStart(width, "0") + "0legacy",
+    c: ch,
+  }));
 }
 
 function assertTextSize(text: string): void {
@@ -165,16 +205,23 @@ export function applyTextEdit(
     // Left bound: the element (tombstone or not) right before the insertion
     // point; right bound: the very next element in document order.
     const leftFull = prefix === 0 ? -1 : visible[prefix - 1];
-    let leftP = leftFull >= 0 ? next[leftFull].p : "";
+    const leftP = leftFull >= 0 ? next[leftFull].p : "";
     const rightP = next[leftFull + 1]?.p ?? "";
-    const fresh: TextCrdtElement[] = [];
-    for (const ch of inserted) {
+    // One shared base for the whole run, ordered by a fixed-width index:
+    // every position is an extension of the base, so all sit strictly
+    // between the bounds, and a long paste stays as flat as a single
+    // character (chaining midpoint per character deepened each one).
+    const base = midpoint(leftP, rightP);
+    const width = (inserted.length - 1).toString(36).length;
+    const fresh: TextCrdtElement[] = inserted.map((ch, k) => ({
       // (inserted is a code-point array, matching one element per point.)
-      const p = allocBetween(leftP, rightP);
-      fresh.push({ p, c: ch });
-      leftP = p;
-    }
+      p: base + k.toString(36).padStart(width, "0") + uniqueSuffix(),
+      c: ch,
+    }));
     next.splice(leftFull + 1, 0, ...fresh);
+    // Only inserts grow the document; refusing them (never deletions)
+    // keeps an oversized document reducible.
+    assertDocBounds(next);
   }
   return next;
 }

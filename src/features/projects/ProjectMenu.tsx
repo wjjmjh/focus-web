@@ -179,6 +179,7 @@ export function ProjectDialog({
             autoFocus
             value={name}
             onChange={(e) => setName(e.target.value)}
+            maxLength={500}
             className="w-full rounded-lg border border-edge px-3 py-2 text-sm outline-none focus:border-emerald-500/60"
           />
         </label>
@@ -188,6 +189,7 @@ export function ProjectDialog({
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             rows={2}
+            maxLength={100000}
             className="w-full rounded-lg border border-edge px-3 py-2 text-sm outline-none focus:border-emerald-500/60"
           />
         </label>

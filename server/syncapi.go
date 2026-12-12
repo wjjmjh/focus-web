@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -502,7 +503,10 @@ func validCrdt(v any, present bool) bool {
 		if !ok {
 			return false
 		}
-		if p, _ := obj["p"].(string); p == "" || len(p) > 200 {
+		// Sanity bound only: honest positions deepen with document history
+		// (the 2MB record cap is the real size limit), so this must sit far
+		// above anything the client allocator can reach in practice.
+		if p, _ := obj["p"].(string); p == "" || len(p) > 10_000 {
 			return false
 		}
 		if _, ok := obj["c"].(string); !ok {
@@ -539,9 +543,13 @@ func optionalISODate(obj map[string]any, field string) bool {
 	return !present || isISODate(v)
 }
 
+// isString bounds by rune count, not bytes: client-side limits count
+// characters, and a byte bound a third their size silently rejected
+// CJK/emoji text an honest client allowed (same defect family as the CRDT
+// position cap). Bytes stay bounded at 4x the cap by UTF-8 itself.
 func isString(v any, maxLen int) bool {
 	str, ok := v.(string)
-	return ok && len(str) <= maxLen
+	return ok && utf8.RuneCountInString(str) <= maxLen
 }
 
 // validateChange checks the full record contract, not just envelope shape:
@@ -566,7 +574,10 @@ func validateChange(c change) string {
 		if c.Key == "" || len(c.Key) > 300 {
 			return "invalid key"
 		}
-		if len(c.Data) == 0 || len(c.Data) > 2<<20 {
+		// 8MiB: must exceed the largest record an honest client can build
+		// (a MAX_TEXT_CHARS description's CRDT serializes to ~2.5MiB, and
+		// validCrdt's own 400k-element bound is only reachable past 6MiB).
+		if len(c.Data) == 0 || len(c.Data) > 8<<20 {
 			return "record too large or empty"
 		}
 		var obj map[string]any
@@ -652,7 +663,7 @@ func validateRecordShape(table string, obj map[string]any) string {
 			return "task descriptionCrdt invalid"
 		}
 	case "tags":
-		if name, _ := obj["name"].(string); name == "" || len(name) > 200 {
+		if name, _ := obj["name"].(string); name == "" || utf8.RuneCountInString(name) > 200 {
 			return "tag name invalid"
 		}
 		if c, present := obj["color"]; present && !isString(c, 32) {
@@ -749,15 +760,25 @@ func (s *server) handlePush(w http.ResponseWriter, r *http.Request) {
 		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid changes"})
 		return
 	}
-	for _, c := range body.Changes {
+	var badIndices []int
+	badMsg := ""
+	for i, c := range body.Changes {
 		if msg := validateChange(c); msg != "" {
-			// The whole push is rejected before any write: a client with a
-			// corrupted queue must not half-apply (C01).
-			s.writeJSON(w, http.StatusBadRequest, map[string]string{
-				"error": fmt.Sprintf("invalid %s change: %s", c.Table, msg), "code": "invalid_change",
-			})
-			return
+			if badMsg == "" {
+				badMsg = fmt.Sprintf("invalid %s change: %s", c.Table, msg)
+			}
+			badIndices = append(badIndices, i)
 		}
+	}
+	if len(badIndices) > 0 {
+		// The whole push is rejected before any write: a client with a
+		// corrupted queue must not half-apply (C01). Naming every invalid
+		// index lets the client set aside only the poisoned records instead
+		// of quarantining innocent co-batched changes.
+		s.writeJSON(w, http.StatusBadRequest, map[string]any{
+			"error": badMsg, "code": "invalid_change", "indices": badIndices,
+		})
+		return
 	}
 	ctx := r.Context()
 	tx, err := s.pool.Begin(ctx)

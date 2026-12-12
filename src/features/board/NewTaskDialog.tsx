@@ -110,6 +110,7 @@ export function NewTaskDialog({ projectId, status, onClose }: NewTaskDialogProps
           autoFocus
           value={title}
           onChange={(e) => setTitle(e.target.value)}
+          maxLength={2000}
           placeholder="Write task title..."
           aria-label="Task title"
           className="w-full rounded-lg border border-edge bg-well px-3 py-2 text-sm outline-none focus:border-emerald-500/60"
@@ -119,6 +120,7 @@ export function NewTaskDialog({ projectId, status, onClose }: NewTaskDialogProps
           value={description}
           rows={3}
           onChange={(e) => setDescription(e.target.value)}
+          maxLength={100000}
           placeholder="Add a description (optional)..."
           aria-label="Description"
           className="w-full resize-y rounded-lg border border-edge bg-well px-3 py-2 text-sm outline-none focus:border-emerald-500/60"
