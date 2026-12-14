@@ -51,9 +51,9 @@ type FlashField =
   | "tags";
 
 const SCOPE_OPTIONS: { key: SeriesScope; label: string }[] = [
-  { key: "one", label: "This occurrence" },
-  { key: "following", label: "This & following" },
-  { key: "all", label: "All occurrences" },
+  { key: "one", label: "Only this" },
+  { key: "following", label: "This & future" },
+  { key: "all", label: "Whole series" },
 ];
 
 const SCOPE_CAPTIONS: Record<SeriesScope, string> = {
@@ -433,22 +433,26 @@ export function TaskDetailPanel({ taskId }: { taskId: string }) {
                   type="button"
                   onClick={() => openTask(template.id)}
                   title="Open the series itself: its schedule, next date, and the defaults new occurrences start from."
-                  className="shrink-0 text-xs font-medium text-zinc-500 hover:text-zinc-200"
+                  className="-my-1 shrink-0 rounded-md px-2 py-1 text-xs font-medium text-zinc-400 hover:bg-white/10 hover:text-zinc-100"
                 >
                   Open series
                 </button>
               </div>
-              <div className="mt-2 flex flex-wrap gap-1" role="group" aria-label="Edit scope">
+              <div
+                className="mt-2.5 grid grid-cols-3 rounded-lg bg-black/30 p-0.5"
+                role="group"
+                aria-label="Edit scope"
+              >
                 {SCOPE_OPTIONS.map(({ key, label }) => (
                   <button
                     key={key}
                     type="button"
                     onClick={() => setScope(key)}
                     aria-pressed={scope === key}
-                    className={`rounded-lg px-2.5 py-1 text-xs font-medium ${
+                    className={`rounded-md px-1 py-1 text-xs font-medium transition-colors ${
                       scope === key
-                        ? "bg-white text-zinc-900"
-                        : "bg-white/5 text-zinc-400 hover:bg-white/10"
+                        ? "bg-zinc-200 text-zinc-900 shadow-sm"
+                        : "text-zinc-400 hover:text-zinc-200"
                     }`}
                   >
                     {label}
@@ -456,7 +460,7 @@ export function TaskDetailPanel({ taskId }: { taskId: string }) {
                 ))}
               </div>
               <p
-                className={`mt-1.5 text-xs ${
+                className={`mt-2 text-xs leading-relaxed ${
                   scope === "one" ? "text-zinc-500" : "text-amber-200/90"
                 }`}
               >
