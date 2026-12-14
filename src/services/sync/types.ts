@@ -72,6 +72,25 @@ export interface MetaRow {
 }
 
 /**
+ * The quiet paper trail of autonomous sync recovery: whenever the engine
+ * resolves trouble on its own (archiving changes the server refused, or
+ * replaying pre-restore work onto a restored workspace), the full payload
+ * lands here instead of demanding the user's attention. Local-only, never
+ * synced; surfaced read-only in Settings for download or cleanup.
+ */
+export interface RecoveryEntry {
+  id?: number;
+  userId: string;
+  /** ISO timestamp of the recovery. */
+  at: string;
+  kind: "refused" | "restore-replay";
+  /** The changes that were refused, or that were replayed after a restore. */
+  changes: Change[];
+  /** restore-replay only: the restored server rows the replay overlaid. */
+  replaced?: Record<string, unknown>[];
+}
+
+/**
  * An authoritative remote row that catch-up deliberately did not apply
  * because local intent for the same key was still pending (V01). The
  * cursor has already passed it, so it is the ONLY remaining copy of that

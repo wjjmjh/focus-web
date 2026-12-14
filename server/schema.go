@@ -84,8 +84,8 @@ var migrations = []string{
 	`UPDATE records SET user_id = (SELECT id FROM users)
 			WHERE user_id IS NULL AND (SELECT count(*) FROM users) = 1`,
 	// Expired sessions are useless rows; sweep them at startup.
-	`DELETE FROM sessions WHERE created_at < now() - interval '90 days'
-		OR last_seen < now() - interval '14 days'`,
+	`DELETE FROM sessions WHERE created_at < now() - interval '365 days'
+		OR last_seen < now() - interval '60 days'`,
 	// Restore support: replacing a workspace bumps its generation so other
 	// devices know deltas cannot describe what happened (F06).
 	`ALTER TABLE users ADD COLUMN IF NOT EXISTS sync_generation bigint NOT NULL DEFAULT 1`,

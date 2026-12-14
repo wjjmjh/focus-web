@@ -1,11 +1,12 @@
 /**
- * Surgical quarantine contract. A push the server rejects as invalid must
- * not take innocent co-batched work down with the poison: when the 400
+ * Surgical recovery contract (autonomous revision). A push the server
+ * rejects as invalid must not take innocent co-batched work down with the
+ * poison, and must not park anything for the user to triage: when the 400
  * response names the invalid change indices, only the rows behind those
- * changes (widened to their whole transaction groups - C02) are set aside,
- * and everything else is pushed again in the same flush. A response that
- * names nothing (an older server) falls back to quarantining the whole
- * request, which is the pre-existing behaviour.
+ * changes (widened to their whole transaction groups - C02) move to the
+ * local recovery archive, and everything else is pushed again in the same
+ * flush. A response that names nothing (an older server) archives the
+ * whole request - the queue never wedges either way.
  */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import "../sync";
@@ -22,6 +23,7 @@ beforeEach(async () => {
   setServerAvailable(false);
   setOnEnqueued(() => {});
   setOnConflicts(() => {});
+  setOnQuarantine(() => {});
   localStorage.setItem("focus:no-sync", "1");
   await Promise.all(db.tables.map((t) => t.clear()));
   localStorage.clear();
@@ -33,12 +35,12 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("quarantines only the rows of server-named invalid changes and retries the rest", async () => {
+it("archives only the rows of server-named invalid changes and retries the rest", async () => {
   const poisoned = await createProject("poisoned");
   const innocent = await createProject("innocent");
   const sent: Change[][] = [];
-  const quarantined: number[] = [];
-  setOnQuarantine((count) => quarantined.push(count));
+  const recovered: number[] = [];
+  setOnQuarantine((count) => recovered.push(count));
   vi.stubGlobal(
     "fetch",
     vi.fn(async (_url, options: { body: string }) => {
@@ -64,15 +66,18 @@ it("quarantines only the rows of server-named invalid changes and retries the re
   // The same flush retried without the poison and delivered the innocent row.
   expect(sent.length).toBe(2);
   expect(sent[1].map((c) => c.key)).toEqual([innocent.id]);
-  expect(quarantined).toEqual([1]);
-  const rows = await db._outbox.toArray();
-  expect(rows.filter((r) => r.quarantined).map((r) => r.change.key)).toEqual([poisoned.id]);
-  expect(rows.filter((r) => !r.quarantined)).toEqual([]);
+  expect(recovered).toEqual([1]);
+  // Nothing remains queued or parked: the poison moved to the archive.
+  expect(await db._outbox.toArray()).toEqual([]);
+  const recovery = await db._recovery.toArray();
+  expect(recovery).toHaveLength(1);
+  expect(recovery[0].kind).toBe("refused");
+  expect(recovery[0].changes.map((c) => c.key)).toEqual([poisoned.id]);
 });
 
-it("widens the quarantine to the poisoned row's whole transaction group (C02)", async () => {
+it("widens the archive to the poisoned row's whole transaction group (C02)", async () => {
   // Two records written in ONE transaction share a groupId and must travel
-  // (and be set aside) together; a third record in its own group survives.
+  // (and be archived) together; a third record in its own group survives.
   let groupedA = "";
   let groupedB = "";
   await db.transaction("rw", db.projects, async () => {
@@ -108,13 +113,13 @@ it("widens the quarantine to the poisoned row's whole transaction group (C02)", 
 
   expect(sent.length).toBe(2);
   expect(sent[1].map((c) => c.key)).toEqual([solo.id]);
-  const rows = await db._outbox.toArray();
-  expect(rows.filter((r) => r.quarantined).map((r) => r.change.key).sort()).toEqual(
-    [groupedA, groupedB].sort(),
-  );
+  expect(await db._outbox.toArray()).toEqual([]);
+  const recovery = await db._recovery.toArray();
+  expect(recovery).toHaveLength(1);
+  expect(recovery[0].changes.map((c) => c.key).sort()).toEqual([groupedA, groupedB].sort());
 });
 
-it("falls back to quarantining the whole push when the server names no indices", async () => {
+it("archives the whole push when the server names no indices", async () => {
   const a = await createProject("one");
   const b = await createProject("two");
   const sent: Change[][] = [];
@@ -129,8 +134,8 @@ it("falls back to quarantining the whole push when the server names no indices",
   await flush();
 
   expect(sent.length).toBe(1);
-  const rows = await db._outbox.toArray();
-  expect(rows.filter((r) => r.quarantined).map((r) => r.change.key).sort()).toEqual(
-    [a.id, b.id].sort(),
-  );
+  expect(await db._outbox.toArray()).toEqual([]);
+  const recovery = await db._recovery.toArray();
+  expect(recovery).toHaveLength(1);
+  expect(recovery[0].changes.map((c) => c.key).sort()).toEqual([a.id, b.id].sort());
 });

@@ -10,6 +10,7 @@ import {
   type ImportPreview,
 } from "../../services/backupService";
 import { getSettings, updateSettings } from "../../services/settingsService";
+import { getCurrentUser } from "../../services/sync";
 import { ConfirmDialog } from "../../shared/components/Dialog";
 import { formatTimestamp, nowIso } from "../../shared/utils/time";
 import { reportError } from "../../store/uiStore";
@@ -153,6 +154,8 @@ export function SettingsPage() {
         </label>
       </Section>
 
+      <RecoverySection />
+
       <Section title="Local storage">
         {space ? (
           <dl className="space-y-1 text-sm text-zinc-300">
@@ -190,6 +193,69 @@ export function SettingsPage() {
         />
       )}
     </div>
+  );
+}
+
+/**
+ * The quiet paper trail of autonomous sync recovery. Normally absent: the
+ * section renders only when the engine has resolved trouble on its own
+ * (changes the server refused, or work replayed after a workspace
+ * restore), so the user can download the payloads or clear the trail -
+ * but is never required to.
+ */
+function RecoverySection() {
+  const user = getCurrentUser();
+  const entries = useLiveQuery(
+    () => db._recovery.where("userId").equals(user?.id ?? "").reverse().sortBy("at"),
+    [user?.id],
+    [],
+  );
+  if (entries.length === 0) return null;
+  const label = (e: (typeof entries)[number]) => {
+    const n = e.changes.length;
+    return e.kind === "refused"
+      ? `${n} change${n === 1 ? "" : "s"} the server refused (kept here)`
+      : `${n} change${n === 1 ? "" : "s"} replayed after a workspace restore`;
+  };
+  const download = (e: (typeof entries)[number]) => {
+    const blob = new Blob([JSON.stringify(e, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `focus-sync-recovery-${e.at.slice(0, 10)}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 30_000);
+  };
+  return (
+    <Section title="Sync recovery">
+      <p className="mb-2 text-sm text-zinc-500">
+        Sync handled these events automatically; nothing needs your attention. The payloads
+        are kept here in case you ever want them.
+      </p>
+      <ul className="space-y-1.5">
+        {entries.map((e) => (
+          <li key={e.id} className="flex items-center gap-3 text-sm text-zinc-300">
+            <span className="truncate">
+              {formatTimestamp(e.at)} · {label(e)}
+            </span>
+            <button
+              type="button"
+              onClick={() => download(e)}
+              className="ml-auto shrink-0 text-zinc-400 hover:underline"
+            >
+              Download
+            </button>
+            <button
+              type="button"
+              onClick={() => void db._recovery.delete(e.id!)}
+              className="shrink-0 text-zinc-500 hover:text-red-400 hover:underline"
+            >
+              Clear
+            </button>
+          </li>
+        ))}
+      </ul>
+    </Section>
   );
 }
 

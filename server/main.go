@@ -355,7 +355,7 @@ func (s *server) setSessionCookie(w http.ResponseWriter, token string) {
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
 		Secure:   env("COOKIE_SECURE", "") == "true",
-		MaxAge:   60 * 60 * 24 * 90,
+		MaxAge:   60 * 60 * 24 * 365,
 	})
 }
 
@@ -369,8 +369,8 @@ func (s *server) userID(r *http.Request) string {
 	err = s.pool.QueryRow(r.Context(), `
 		SELECT user_id FROM sessions
 		WHERE token = $1
-		  AND created_at > now() - interval '90 days'
-		  AND last_seen  > now() - interval '14 days'`, c.Value).Scan(&id)
+		  AND created_at > now() - interval '365 days'
+		  AND last_seen  > now() - interval '60 days'`, c.Value).Scan(&id)
 	if err != nil {
 		return ""
 	}

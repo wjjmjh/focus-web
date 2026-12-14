@@ -1,10 +1,10 @@
 import { db } from "../../db/database";
 import {
+  archiveRefused,
   getActiveUserId,
   getGeneration,
   markServerOrigin,
   pendingCountFor,
-  quarantineRows,
 } from "./outbox";
 import { saveGeneration, observeRowClocks, scheduleCatchUp } from "./remote";
 import { mergeLwwRows } from "./rowMerge";
@@ -414,14 +414,14 @@ export async function flush(): Promise<FlushOutcome> {
         }
         if (res.status === 400) {
           // The server rejected the payload outright. Retrying identical
-          // bytes can never succeed - quarantine instead of wedging the
-          // queue forever, and surface it (never silent loss). When the
-          // server names the invalid changes, set aside only their rows
-          // (whole transaction groups - C02) so innocent co-batched work
-          // is pushed again on the next loop instead of quarantined.
+          // bytes can never succeed - archive the refused rows (whole
+          // transaction groups when the server names indices - C02) into
+          // the local recovery trail and keep going: innocent co-batched
+          // work is pushed again on the next loop, the queue never wedges,
+          // and nothing is lost or demands attention.
           const body = (await res.json().catch(() => ({}))) as { indices?: unknown };
           const poisoned = await poisonedSeqs(request, body.indices);
-          await quarantineRows(poisoned);
+          await archiveRefused(userId, poisoned);
           await db._inflight.delete(userId);
           onQuarantine?.(poisoned.length, "rejected");
           continue;
@@ -433,19 +433,14 @@ export async function flush(): Promise<FlushOutcome> {
           };
           if (body.code === "stale_generation" || body.code === "generation_required") {
             // The workspace was replaced by a restore (or this queue
-            // predates fencing): the rows belong to another generation.
-            // Quarantine exactly those, adopt the server's generation, and
-            // re-snapshot (R06/T01/T04).
-            const serverGen = body.generation ?? 0;
-            const all = await db._outbox.where("userId").equals(userId).toArray();
-            await quarantineRows(
-              all
-                .filter((r) => !r.quarantined && (r.generation ?? 0) !== serverGen)
-                .map((r) => r.seq!),
-            );
+            // predates fencing). Adopt the server's generation and
+            // re-snapshot; the rows stay queued but ineligible (their
+            // generation no longer matches) until the snapshot transaction
+            // rebases them onto the restored workspace and replays them
+            // (R06/T01 revised: replay forward with a recovery trail,
+            // never park work for the user to triage).
             await db._inflight.delete(userId);
             if (body.generation !== undefined) saveGeneration(userId, body.generation);
-            onQuarantine?.(request.seqs.length, "stale_generation");
             hadConflicts = true;
             break;
           }

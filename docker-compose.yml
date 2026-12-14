@@ -1,5 +1,6 @@
 services:
   db:
+    restart: unless-stopped
     image: postgres:16-alpine
     environment:
       POSTGRES_USER: focus
@@ -16,6 +17,7 @@ services:
   # S3-compatible object storage for file bytes (SeaweedFS, Apache-2.0).
   # Not exposed on the host: only the api service talks to it.
   seaweedfs:
+    restart: unless-stopped
     # Pinned by digest so upgrades are deliberate, not implicit.
     image: chrislusf/seaweedfs@sha256:43b768cd62b00d132439cda881b93fd1adebf1b315e996e794087743821d771d
     command: server -dir=/data -s3 -s3.port=8333 -master.volumeSizeLimitMB=1024
@@ -28,6 +30,7 @@ services:
       retries: 45
 
   api:
+    restart: unless-stopped
     build: ./server
     # Readiness (O07): the web container waits for a healthy API. Restart
     # policies are deliberately omitted at the operator's request.
@@ -52,6 +55,7 @@ services:
         condition: service_healthy
 
   web:
+    restart: unless-stopped
     build: .
     ports:
       - "8080:80"

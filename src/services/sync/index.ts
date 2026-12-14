@@ -20,8 +20,7 @@ import {
   syncDisabled,
   widenTransactionScope,
 } from "./outbox";
-import { setOnGenerationQuarantine } from "./remote";
-import { useUiStore } from "../../store/uiStore";
+import { setOnGenerationReplay, setOnReconnect } from "./remote";
 import { forceSnapshot, initialCatchUp, startEventStream, stopEventStream } from "./remote";
 import { reportSync } from "./status";
 import { PROTOCOL_VERSION, type CurrentUser } from "./types";
@@ -65,25 +64,19 @@ setOnEnqueued(() => void flush());
 // A CAS conflict means our dropped write may be hiding server state older
 // than the cursor - only a snapshot is guaranteed to converge (R04).
 setOnConflicts(() => void forceSnapshot());
-const announceQuarantine = (count: number, reason: "stale_generation" | "rejected") => {
-  // Never silent: refused work is preserved and announced. The sync chip
-  // opens the pending-work view for inspection/export/discard.
-  useUiStore
-    .getState()
-    .showError(
-      reason === "stale_generation"
-        ? `${count} change(s) were made against a workspace that has since been restored. ` +
-            "They were set aside - open the sync status to review them."
-        : `${count} change(s) were rejected by the server and set aside. ` +
-            "Open the sync status to review them.",
-    );
-};
-setOnQuarantine((count, reason) => {
-  announceQuarantine(count, reason);
+// Autonomous recovery: refused work is archived to the local recovery
+// trail (Settings) by the dispatcher, never parked for triage or announced
+// with an error - the snapshot re-pull below re-converges the optimistic
+// local rows with what the server actually holds.
+setOnQuarantine(() => {
   void forceSnapshot();
 });
-// The same surfacing when catch-up detects the generation change first (T01).
-setOnGenerationQuarantine((count) => announceQuarantine(count, "stale_generation"));
+// After a snapshot rebased pre-restore work (T01 revised), push the replay
+// immediately rather than waiting for the next natural flush.
+setOnGenerationReplay(() => void flush());
+// An outage heals the moment the stream reconnects, not a retry period
+// later: queued work pushes as soon as the server is reachable again.
+setOnReconnect(() => void flush());
 setUnauthorizedHandler(() => {
   // The session ended. Queued work stays under this account (persistent
   // rows) and flushes after the owner signs in again.

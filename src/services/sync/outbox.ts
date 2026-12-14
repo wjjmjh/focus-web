@@ -367,7 +367,9 @@ export async function quarantinedRowsFor(userId: string): Promise<OutboxRow[]> {
 }
 
 /** Marks queue rows as quarantined instead of deleting them: the work is
- * preserved for explicit inspection, export, or discard (R06). */
+ * preserved for explicit inspection, export, or discard (R06). Legacy
+ * path - the autonomous engine archives instead (archiveRefused); this
+ * remains for tests and for clearing rows written by older builds. */
 export async function quarantineRows(seqs: number[]): Promise<void> {
   await db._outbox
     .where("seq")
@@ -375,6 +377,29 @@ export async function quarantineRows(seqs: number[]): Promise<void> {
     .modify((r) => {
       r.quarantined = 1;
     });
+}
+
+/**
+ * Autonomous handling of server-refused work (R06, revised): the payloads
+ * move to the local recovery archive and leave the queue in one
+ * transaction - sync continues without attention, nothing is lost, and
+ * the archive is inspectable in Settings. Retrying refused bytes can
+ * never succeed, so removal is the only move that unwedges the queue.
+ */
+export async function archiveRefused(userId: string, seqs: number[]): Promise<void> {
+  await db.transaction("rw", [db._outbox, db._recovery], async () => {
+    const rows = (await db._outbox.where("seq").anyOf(seqs).toArray()).sort(
+      (a, b) => a.seq! - b.seq!,
+    );
+    if (rows.length === 0) return;
+    await db._recovery.add({
+      userId,
+      at: new Date().toISOString(),
+      kind: "refused",
+      changes: rows.map((r) => r.change),
+    });
+    await db._outbox.bulkDelete(rows.map((r) => r.seq!));
+  });
 }
 
 /** Keys (table|key) with still-queued local intent - remote data must not clobber them. */

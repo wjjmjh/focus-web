@@ -9,7 +9,13 @@ import type {
   TaskActivity,
 } from "../shared/types";
 
-import type { InflightRequest, MetaRow, OutboxRow, ShadowRow } from "../services/sync/types";
+import type {
+  InflightRequest,
+  MetaRow,
+  OutboxRow,
+  RecoveryEntry,
+  ShadowRow,
+} from "../services/sync/types";
 
 export class FocusDatabase extends Dexie {
   projects!: Table<Project, string>;
@@ -29,6 +35,9 @@ export class FocusDatabase extends Dexie {
   /** Authoritative remote rows deferred because local intent was pending -
    * reconciled when that intent is acknowledged (V01). */
   _shadow!: Table<ShadowRow, string>;
+  /** Paper trail of autonomous sync recovery (refused/replayed changes).
+   * Local-only; listed read-only in Settings. */
+  _recovery!: Table<RecoveryEntry, number>;
 
   constructor(name = "focus-manager") {
     super(name);
@@ -70,6 +79,9 @@ export class FocusDatabase extends Dexie {
     // finalize the replica behind state the cursor already passed (V01).
     this.version(5).stores({
       _shadow: "key",
+    });
+    this.version(6).stores({
+      _recovery: "++id, userId",
     });
   }
 }

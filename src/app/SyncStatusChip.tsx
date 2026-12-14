@@ -1,24 +1,21 @@
 import { useLiveQuery } from "dexie-react-hooks";
-import { AlertTriangle, CloudOff, RefreshCw } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { AlertTriangle, Check, CloudOff, RefreshCw } from "lucide-react";
+import { useState, type ReactNode } from "react";
 import { db } from "../db/database";
 import { flush, scheduleCatchUp, useSyncStatus } from "../services/sync";
 import { PendingWorkDialog } from "./PendingWorkDialog";
 
 /**
- * Sync state, quiet by default (U01): a healthy sync engine is not news,
- * so when everything is confirmed by the server the sidebar shows nothing.
- * The chip appears only for conditions that deserve attention - work set
- * aside by a restore (immediately), or a queue/offline condition that
- * PERSISTS past a short grace period. An ordinary edit is acknowledged
- * faster than the grace, so normal typing never flashes status UI; the
- * chip appearing at all means something is actually stuck.
+ * Always-on sync indicator (U01, revised after field confusion): one quiet
+ * line in a fixed spot, so its states are familiar BEFORE anything goes
+ * wrong - "Saved" is the resting face, and trouble is a change in a known
+ * place rather than a brand-new object appearing mid-incident. All states
+ * speak user language; engine vocabulary (outbox, quarantine, generation)
+ * stays in code and tooltips never lead with it.
  *
  * The wrapper always carries data-sync-state/data-sync-pending so tests
- * and diagnostics read the true state without any visible chrome.
+ * and diagnostics read the true state regardless of what is rendered.
  */
-const GRACE_MS = 2500;
-
 export function SyncStatusChip() {
   const state = useSyncStatus((s) => s.state);
   const [inspecting, setInspecting] = useState(false);
@@ -35,19 +32,6 @@ export function SyncStatusChip() {
           ? "pending"
           : "synced";
 
-  // A continuous not-yet-synced condition becomes visible once; reaching
-  // "synced" hides the chip instantly.
-  const busy = raw === "offline" || raw === "pending";
-  const [showBusy, setShowBusy] = useState(false);
-  useEffect(() => {
-    if (!busy) {
-      setShowBusy(false);
-      return;
-    }
-    const t = window.setTimeout(() => setShowBusy(true), GRACE_MS);
-    return () => window.clearTimeout(t);
-  }, [busy]);
-
   if (state === "disabled") return null;
 
   const open = () => {
@@ -56,43 +40,49 @@ export function SyncStatusChip() {
     void scheduleCatchUp();
   };
 
+  const line = (icon: ReactNode, label: string, tone: string, tip: string) => (
+    <button
+      type="button"
+      onClick={open}
+      title={tip}
+      className={`flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-sm ${tone} hover:bg-white/5`}
+    >
+      {icon}
+      <span className="truncate">{label}</span>
+    </button>
+  );
+
   let content: ReactNode = null;
-  if (raw === "quarantined") {
-    content = (
-      <button
-        type="button"
-        onClick={() => setInspecting(true)}
-        title="Some changes were set aside (e.g. the workspace was restored underneath them). Click to review, export, or discard them."
-        className="flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-sm text-amber-300 hover:bg-white/5"
-      >
-        <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden />
-        {quarantined} set aside
-      </button>
-    );
-  } else if (showBusy && raw === "offline") {
-    content = (
-      <button
-        type="button"
-        onClick={open}
-        title="The server is unreachable. Changes are saved on this device and will sync when it returns. Click to inspect and retry."
-        className="flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-sm text-amber-300/90 hover:bg-white/5"
-      >
-        <CloudOff className="h-4 w-4 shrink-0" aria-hidden />
-        Offline · {pending} queued
-      </button>
-    );
-  } else if (showBusy && raw === "pending") {
-    content = (
-      <button
-        type="button"
-        onClick={open}
-        title="Committed on this device, not yet confirmed by the server. Click to inspect and push now."
-        className="flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-sm text-zinc-400 hover:bg-white/5"
-      >
-        <RefreshCw className="h-4 w-4 shrink-0" aria-hidden />
-        Syncing · {pending} pending
-      </button>
-    );
+  if (state !== "unauthenticated") {
+    if (raw === "quarantined") {
+      content = line(
+        <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden />,
+        `${quarantined} need${quarantined === 1 ? "s" : ""} attention`,
+        "text-amber-300",
+        "The server refused these changes; they are kept safely on this device. Click to review, download, or remove them.",
+      );
+    } else if (raw === "offline") {
+      content = line(
+        <CloudOff className="h-4 w-4 shrink-0 text-amber-300/90" aria-hidden />,
+        "Offline - saved on this device",
+        "text-zinc-400",
+        "The server is unreachable. Your edits are saved here and sync automatically when it returns. Click for details.",
+      );
+    } else if (raw === "pending") {
+      content = line(
+        <RefreshCw className="h-4 w-4 shrink-0 animate-spin [animation-duration:2s]" aria-hidden />,
+        "Saving…",
+        "text-zinc-400",
+        "Writing your latest edits to the server. Click for details.",
+      );
+    } else {
+      content = line(
+        <Check className="h-4 w-4 shrink-0 text-emerald-500/70" aria-hidden />,
+        "Saved",
+        "text-zinc-500",
+        "All changes are saved to the server. Click for details.",
+      );
+    }
   }
 
   return (

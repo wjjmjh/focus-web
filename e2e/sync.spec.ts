@@ -104,7 +104,7 @@ test("offline edits queue and flush on reconnect", async ({ browser }) => {
   await a.setOffline(true);
   await addTask(pageA, "Backlog", "Queued while offline");
   // The status chip reports the queued work instead of pretending success.
-  const chip = pageA.getByRole("complementary").getByRole("button", { name: /queued|pending/i });
+  const chip = pageA.getByRole("complementary").getByRole("button", { name: /Saving|Offline/ });
   await expect(chip).toBeVisible({ timeout: 10000 });
 
   await a.setOffline(false);
@@ -120,6 +120,68 @@ test("offline edits queue and flush on reconnect", async ({ browser }) => {
   await expect(pageB.getByText("Queued while offline")).toBeVisible({ timeout: 15000 });
   await a.close();
   await b.close();
+});
+
+test("pre-restore offline edits replay automatically after a restore (T01 revised)", async ({
+  browser,
+}) => {
+  // Fully hands-off recovery may ride the 30s retry timer when the event
+  // stream is slow to reconnect; give the whole scenario room.
+  test.setTimeout(120_000);
+  const name = user();
+  const ctx = await browser.newContext();
+  const page = await ctx.newPage();
+  await register(page, name);
+  await createProject(page, "Before");
+  await expectSynced(page);
+
+  // Work made while THIS device is offline...
+  await ctx.setOffline(true);
+  await createProject(page, "Offline Work");
+  await addTask(page, "Backlog", "Pre-restore task");
+
+  // ...while a restore replaces the workspace from another device.
+  const ctx2 = await browser.newContext();
+  const page2 = await ctx2.newPage();
+  await signIn(page2, name);
+  const restored = await page2.evaluate(async () => {
+    const now = new Date().toISOString();
+    const res = await fetch("/api/restore", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        tables: {
+          projects: [{ id: crypto.randomUUID(), name: "Restored", createdAt: now, updatedAt: now }],
+        },
+        files: [],
+        opId: crypto.randomUUID(),
+      }),
+    });
+    return (await res.json()) as { ok: boolean };
+  });
+  expect(restored.ok).toBe(true);
+
+  // Reconnect: the device adopts the restore AND replays its queued work
+  // on its own - nothing parked, nothing to click, no error surface.
+  await ctx.setOffline(false);
+  await expectSynced(page, 60000);
+  await expect(page.getByText(/needs? attention/)).toHaveCount(0);
+
+  // The replayed work reached the server: a third, fresh context sees it
+  // alongside the restored workspace.
+  const ctx3 = await browser.newContext();
+  const page3 = await ctx3.newPage();
+  await signIn(page3, name);
+  await expect(page3.getByText("Restored").first()).toBeVisible({ timeout: 15000 });
+  await expect(page3.getByText("Offline Work").first()).toBeVisible({ timeout: 15000 });
+
+  // The quiet paper trail exists on the replaying device.
+  await page.goto("/settings");
+  await expect(page.getByText(/replayed after a workspace restore/)).toBeVisible();
+
+  await ctx.close();
+  await ctx2.close();
+  await ctx3.close();
 });
 
 test("switching accounts never leaks the previous account's data", async ({ browser }) => {
@@ -189,8 +251,8 @@ test("two tabs of one account survive a restore: adoption + new work syncs (U01)
   await tabB.getByRole("link", { name: /Replacement/ }).click();
   await addTask(tabB, "Backlog", "Post-restore work");
   await expectSynced(tabB);
-  // Nothing was set aside.
-  await expect(tabB.getByText(/set aside/)).toHaveCount(0);
+  // Nothing was refused (no "needs attention" chip, no refusal toast).
+  await expect(tabB.getByText(/needs? attention/)).toHaveCount(0);
 
   // And it reaches the other tab through the server.
   await tabA.getByRole("link", { name: /Replacement/ }).click();

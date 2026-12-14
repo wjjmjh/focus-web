@@ -260,15 +260,23 @@ export async function applyRemoteChanges(
  * committed edits - they remain both visible and queued (C03).
  *
  * A generation change is ONE transition inside this single transaction
- * (U01): quarantine of foreign-generation work, replica replacement,
- * pending overlay, and generation publication commit together. A local
- * write therefore lands either entirely before it (stamped old, and
- * quarantined here) or entirely after (stamped new from `_meta`) - there is
- * no in-between window. Returns how many rows were quarantined.
+ * (U01): replay of foreign-generation work, replica replacement, pending
+ * overlay, and generation publication commit together. A local write
+ * therefore lands either entirely before it (stamped old, and rebased
+ * here) or entirely after (stamped new from `_meta`) - there is no
+ * in-between window.
+ *
+ * T01, revised for autonomy: pre-restore queued work is NOT parked for the
+ * user to triage. It is rebased onto the restored workspace inside this
+ * transaction - fresh base versions read from the snapshot itself, so
+ * nothing is blindly relabelled against unknown state - and replayed as
+ * ordinary edits. The restored rows it overlays are archived first in the
+ * local recovery trail, so the replay is undoable. Returns how many rows
+ * were rebased for replay.
  */
 export interface SnapshotApplication {
   applied: boolean;
-  quarantined: number;
+  replayed: number;
 }
 
 export async function replaceLocalFromSnapshot(
@@ -277,11 +285,18 @@ export async function replaceLocalFromSnapshot(
 ): Promise<SnapshotApplication> {
   const userId = getActiveUserId();
   const incomingGeneration = (snapshot as { generation?: number }).generation;
-  let quarantinedCount = 0;
+  let replayedCount = 0;
   let applied = true;
   await db.transaction(
     "rw",
-    [...SYNCED_TABLES.map((n) => db.table(n)), db._outbox, db._inflight, db._meta, db._shadow],
+    [
+      ...SYNCED_TABLES.map((n) => db.table(n)),
+      db._outbox,
+      db._inflight,
+      db._meta,
+      db._shadow,
+      db._recovery,
+    ],
     async (trans) => {
       markServerOrigin(trans);
       // A response is applied only to the replica it was requested for:
@@ -309,14 +324,8 @@ export async function replaceLocalFromSnapshot(
           return;
         }
         if (incomingGeneration !== current) {
-          await db._outbox
-            .where("userId")
-            .equals(userId)
-            .filter((r) => !r.quarantined && (r.generation ?? 0) !== incomingGeneration)
-            .modify((r) => {
-              r.quarantined = 1;
-              quarantinedCount++;
-            });
+          // Foreign-generation rows stay queued: they are rebased below,
+          // once the snapshot's authoritative versions are in hand.
           const inflight = await db._inflight.get(userId);
           if (inflight && inflight.generation !== incomingGeneration) {
             await db._inflight.delete(userId);
@@ -353,6 +362,47 @@ export async function replaceLocalFromSnapshot(
         }
         await db.table(name).clear();
         if (rows.length > 0) await db.table(name).bulkPut(rows);
+      }
+      if (incomingGeneration !== undefined) {
+        // Rebase pre-restore work onto the restored workspace: fresh base
+        // versions come from the snapshot just applied, so the subsequent
+        // push merges like any ordinary pending edit (absent rows replay
+        // as creations). The restored rows about to be overlaid are
+        // archived first - the replay never destroys the only copy of the
+        // state it replaces. Gated per ROW, not on a `_meta` transition:
+        // the 409 path adopts the server generation before the snapshot
+        // lands, so by now `_meta` may already agree with the snapshot
+        // while the rows are still stamped with the replaced generation.
+        const foreign = pendingRows.filter((r) => (r.generation ?? 0) !== incomingGeneration);
+        if (foreign.length > 0) {
+          const replaced: Record<string, unknown>[] = [];
+          for (const r of foreign) {
+            const auth =
+              r.change.key !== undefined
+                ? snapshotRow.get(`${r.change.table}|${r.change.key}`)
+                : undefined;
+            if (auth) replaced.push(auth);
+            const baseVersion = (auth as { _v?: number } | undefined)?._v ?? 0;
+            r.generation = incomingGeneration;
+            r.change =
+              r.change.op === "put" && r.change.data
+                ? {
+                    ...r.change,
+                    baseVersion,
+                    data: { ...(r.change.data as Record<string, unknown>), _v: baseVersion },
+                  }
+                : { ...r.change, baseVersion };
+            await db._outbox.update(r.seq!, { generation: r.generation, change: r.change });
+            replayedCount++;
+          }
+          await db._recovery.add({
+            userId,
+            at: new Date().toISOString(),
+            kind: "restore-replay",
+            changes: foreign.map((r) => r.change),
+            replaced,
+          });
+        }
       }
       for (const r of pendingRows) {
         if (!SYNCED.has(r.change.table)) continue;
@@ -408,16 +458,26 @@ export async function replaceLocalFromSnapshot(
       }
     },
   );
-  return { applied, quarantined: quarantinedCount };
+  return { applied, replayed: replayedCount };
 }
 
 interface SnapshotResponse extends Snapshot {
   generation?: number;
 }
 
-let onGenerationQuarantine: ((count: number) => void) | undefined;
-export function setOnGenerationQuarantine(fn: (count: number) => void): void {
-  onGenerationQuarantine = fn;
+/** Fires after a snapshot rebased pre-restore work for replay: the caller
+ * should flush so the replay reaches the server without waiting for the
+ * next natural push. */
+let onGenerationReplay: (() => void) | undefined;
+export function setOnGenerationReplay(fn: () => void): void {
+  onGenerationReplay = fn;
+}
+
+/** Fires when the event stream (re)connects: the caller should flush so an
+ * outage heals the moment the server is back, not a retry period later. */
+let onReconnect: (() => void) | undefined;
+export function setOnReconnect(fn: () => void): void {
+  onReconnect = fn;
 }
 
 async function pullSnapshot(): Promise<void> {
@@ -431,7 +491,7 @@ async function pullSnapshot(): Promise<void> {
     // Superseded response: publish NOTHING - neither cursor nor mirror (V02).
     return;
   }
-  if (outcome.quarantined > 0) onGenerationQuarantine?.(outcome.quarantined);
+  if (outcome.replayed > 0) onGenerationReplay?.();
   // Mirror only (AA01): the transactional publish already happened inside
   // replaceLocalFromSnapshot, and a delta queued behind that transaction
   // may have advanced the shared boundary since - writing THIS response's
@@ -566,6 +626,7 @@ export function startEventStream(): void {
   eventSource.onopen = () => {
     void syncServerClock();
     void scheduleCatchUp();
+    onReconnect?.();
   };
   if (reconcileTimer === undefined) {
     reconcileTimer = window.setInterval(() => {
