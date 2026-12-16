@@ -391,7 +391,7 @@ export function BoardPage() {
     <div className="flex h-full flex-col">
       <header className="flex flex-wrap items-center gap-3 border-b border-edge bg-card px-5 py-3">
         <h1 className="text-lg font-semibold text-zinc-100">
-          <ProjectIcon icon={project.icon} className="h-5 w-5" />
+          <ProjectIcon icon={project.icon} />
           {project.name}
         </h1>
         <ProjectMenu project={project} />

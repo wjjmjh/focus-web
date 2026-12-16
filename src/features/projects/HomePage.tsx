@@ -351,7 +351,7 @@ function ProjectCard({
           aria-hidden
         />
         <span className="truncate font-medium text-zinc-100">
-          <ProjectIcon icon={project.icon} className="h-5 w-5" />
+          <ProjectIcon icon={project.icon} />
           {project.name}
         </span>
         <div

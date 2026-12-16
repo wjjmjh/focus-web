@@ -138,7 +138,7 @@ export function ProjectArchivePage() {
           <ArrowLeft className="h-5 w-5" />
         </Link>
         <h1 className="text-lg font-semibold text-zinc-100">
-          <ProjectIcon icon={project.icon} className="h-5 w-5" />
+          <ProjectIcon icon={project.icon} />
           {project.name}
           <span className="ml-2 font-normal text-zinc-500">Archive</span>
         </h1>
