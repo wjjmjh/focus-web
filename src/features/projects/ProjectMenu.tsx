@@ -202,7 +202,7 @@ export function ProjectDialog({
           <span className="mb-1 block font-medium text-zinc-400">Icon</span>
           <div className="flex items-center gap-2">
             {isIconImage(icon) ? (
-              <ProjectIcon icon={icon} className="h-9 w-9 rounded-lg" />
+              <ProjectIcon icon={icon} className="h-9 w-9" />
             ) : (
               <input
                 value={icon}
