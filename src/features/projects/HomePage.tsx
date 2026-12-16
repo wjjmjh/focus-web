@@ -3,6 +3,7 @@ import { ArchiveRestore, Plus, Search as SearchIcon, Timer, Trash2 } from "lucid
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { db } from "../../db/database";
+import { ProjectIcon } from "./ProjectIcon";
 import { deleteProject, restoreProject } from "../../services/projectService";
 import { sumSessions } from "../../services/focusService";
 import { ConfirmDialog } from "../../shared/components/Dialog";
@@ -260,7 +261,7 @@ export function HomePage() {
                 className="flex items-center justify-between rounded-lg border border-edge bg-card px-4 py-2.5"
               >
                 <span className="text-sm text-zinc-400">
-                  {p.icon ? `${p.icon} ` : ""}
+                  <ProjectIcon icon={p.icon} />
                   {p.name}
                 </span>
                 <span className="flex gap-1">
@@ -350,7 +351,7 @@ function ProjectCard({
           aria-hidden
         />
         <span className="truncate font-medium text-zinc-100">
-          {project.icon ? `${project.icon} ` : ""}
+          <ProjectIcon icon={project.icon} className="h-5 w-5" />
           {project.name}
         </span>
         <div

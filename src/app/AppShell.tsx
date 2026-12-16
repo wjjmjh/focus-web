@@ -9,6 +9,7 @@ import { dragHasFiles } from "../shared/hooks/useFileDrop";
 import { useUiStore } from "../store/uiStore";
 import { BackupReminderBanner } from "../features/settings/BackupReminderBanner";
 import { ProjectDialog } from "../features/projects/ProjectMenu";
+import { ProjectIcon } from "../features/projects/ProjectIcon";
 import { Dialog } from "../shared/components/Dialog";
 import { TaskDetailPanel } from "../features/tasks/TaskDetailPanel";
 import { ErrorToast } from "./ErrorToast";
@@ -196,7 +197,7 @@ export function AppShell() {
                     aria-hidden
                   />
                   <span className="truncate">
-                    {p.icon ? `${p.icon} ` : ""}
+                    <ProjectIcon icon={p.icon} />
                     {p.name}
                   </span>
                 </NavLink>

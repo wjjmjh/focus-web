@@ -12,6 +12,9 @@ import type { Project } from "../../shared/types";
 import { reportError } from "../../store/uiStore";
 import { TagListEditor } from "../tasks/TagPicker";
 import { PROJECT_COLORS } from "./projectColors";
+import { IconCropDialog } from "./IconCropDialog";
+import { ProjectIcon } from "./ProjectIcon";
+import { isIconImage, loadIconImage, type IconSource } from "./projectIcon";
 
 
 export function ProjectMenu({ project }: { project: Project }) {
@@ -137,6 +140,8 @@ export function ProjectDialog({
   const [name, setName] = useState(project?.name ?? "");
   const [description, setDescription] = useState(project?.description ?? "");
   const [icon, setIcon] = useState(project?.icon ?? "");
+  const iconFileRef = useRef<HTMLInputElement>(null);
+  const [cropSource, setCropSource] = useState<IconSource | null>(null);
   const [color, setColor] = useState(project?.color ?? PROJECT_COLORS[0]);
   const [tagIds, setTagIds] = useState<string[]>(project?.tagIds ?? []);
 
@@ -193,15 +198,70 @@ export function ProjectDialog({
             className="w-full rounded-lg border border-edge px-3 py-2 text-sm outline-none focus:border-emerald-500/60"
           />
         </label>
-        <label className="block text-sm">
-          <span className="mb-1 block font-medium text-zinc-400">Icon (emoji)</span>
-          <input
-            value={icon}
-            onChange={(e) => setIcon(e.target.value)}
-            maxLength={4}
-            className="w-20 rounded-lg border border-edge px-3 py-2 text-sm outline-none focus:border-emerald-500/60"
-          />
-        </label>
+        <div className="text-sm">
+          <span className="mb-1 block font-medium text-zinc-400">Icon</span>
+          <div className="flex items-center gap-2">
+            {isIconImage(icon) ? (
+              <ProjectIcon icon={icon} className="h-9 w-9 rounded-lg" />
+            ) : (
+              <input
+                value={icon}
+                onChange={(e) => setIcon(e.target.value)}
+                maxLength={4}
+                placeholder="emoji"
+                className="w-20 rounded-lg border border-edge px-3 py-2 text-sm outline-none focus:border-emerald-500/60"
+              />
+            )}
+            <button
+              type="button"
+              onClick={() => iconFileRef.current?.click()}
+              className="rounded-lg border border-edge px-2.5 py-1.5 text-xs font-medium text-zinc-300 hover:bg-white/5"
+            >
+              {isIconImage(icon) ? "Change image" : "Use an image"}
+            </button>
+            {icon && (
+              <button
+                type="button"
+                onClick={() => setIcon("")}
+                className="rounded-lg px-2 py-1.5 text-xs font-medium text-zinc-500 hover:bg-white/5 hover:text-zinc-300"
+              >
+                Remove
+              </button>
+            )}
+            <input
+              ref={iconFileRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = "";
+                if (!file) return;
+                loadIconImage(file).then(setCropSource, (err) =>
+                  reportError(err, "That image could not be used as an icon."),
+                );
+              }}
+            />
+          </div>
+          <p className="mt-1 text-xs text-zinc-500">
+            An emoji or a small picture; pictures are cropped square.
+          </p>
+          {cropSource && (
+            <IconCropDialog
+              source={cropSource}
+              name={name.trim() || "Project name"}
+              onCancel={() => {
+                URL.revokeObjectURL(cropSource.url);
+                setCropSource(null);
+              }}
+              onSave={(dataUrl) => {
+                setIcon(dataUrl);
+                URL.revokeObjectURL(cropSource.url);
+                setCropSource(null);
+              }}
+            />
+          )}
+        </div>
         <div className="text-sm">
           <span className="mb-1 block font-medium text-zinc-400">Tags</span>
           <TagListEditor tagIds={tagIds} onChange={setTagIds} />

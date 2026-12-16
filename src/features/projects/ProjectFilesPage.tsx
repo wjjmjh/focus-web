@@ -3,6 +3,7 @@ import { ArrowLeft, Download, FileText, Play } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { db } from "../../db/database";
+import { ProjectIcon } from "./ProjectIcon";
 import { attachmentUrl, formatBytes, isMediaAttachment } from "../../services/attachmentService";
 import type { Attachment } from "../../shared/types";
 import { downloadAttachment } from "../../shared/utils/download";
@@ -88,7 +89,7 @@ export function ProjectFilesPage() {
           <ArrowLeft className="h-5 w-5" />
         </Link>
         <h1 className="text-lg font-semibold text-zinc-100">
-          {project.icon ? `${project.icon} ` : ""}
+          <ProjectIcon icon={project.icon} className="h-5 w-5" />
           {project.name}
           <span className="ml-2 font-normal text-zinc-500">Files</span>
         </h1>

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { db } from "../db/database";
 import { createTask } from "../services/taskService";
+import { iconText } from "../features/projects/projectIcon";
 import { trapTab } from "../shared/components/focusTrap";
 import type { Project, Task } from "../shared/types";
 import { reportError, useUiStore } from "../store/uiStore";
@@ -65,7 +66,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
       out.push({
         key: `task-${t.id}`,
         label: t.title,
-        detail: project ? `${project.icon ? `${project.icon} ` : ""}${project.name}` : undefined,
+        detail: project ? `${iconText(project.icon)}${project.name}` : undefined,
         run: () => {
           if (t.projectId !== currentProjectId) navigate(`/project/${t.projectId}`);
           openTask(t.id);
@@ -77,7 +78,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
       const capture = (project: Project) => ({
         key: `create-${project.id}`,
         label: `Create "${query.trim()}"`,
-        detail: `new task in ${project.icon ? `${project.icon} ` : ""}${project.name} · Backlog`,
+        detail: `new task in ${iconText(project.icon)}${project.name} · Backlog`,
         run: () => {
           void createTask(project.id, query.trim(), "backlog")
             .then((task) => {

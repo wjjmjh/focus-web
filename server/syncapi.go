@@ -611,6 +611,11 @@ func validateRecordShape(table string, obj map[string]any) string {
 		if desc, present := obj["description"]; present && !isString(desc, 200_000) {
 			return "project description invalid"
 		}
+		// Icons are emoji or a client-downscaled inline image (~4-8KB as a
+		// data URL; the client refuses anything over 64K units).
+		if icon, present := obj["icon"]; present && !isString(icon, 150_000) {
+			return "project icon invalid"
+		}
 		if crdt, present := obj["descriptionCrdt"]; present && !validCrdt(crdt, true) {
 			return "project descriptionCrdt invalid"
 		}

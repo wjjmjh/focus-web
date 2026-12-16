@@ -27,6 +27,7 @@ import { COLUMN_TITLES } from "./columns";
 import { ActiveFilterChips, FilterBar } from "./FilterBar";
 import { SavedViews } from "./SavedViews";
 import { taskMatchesFilters, type BoardFilters } from "./filters";
+import { ProjectIcon } from "../projects/ProjectIcon";
 import { ProjectMenu } from "../projects/ProjectMenu";
 import { requestMove } from "./requestMove";
 import { nextOccurrenceDue } from "../../services/seriesModel";
@@ -390,7 +391,7 @@ export function BoardPage() {
     <div className="flex h-full flex-col">
       <header className="flex flex-wrap items-center gap-3 border-b border-edge bg-card px-5 py-3">
         <h1 className="text-lg font-semibold text-zinc-100">
-          {project.icon ? `${project.icon} ` : ""}
+          <ProjectIcon icon={project.icon} className="h-5 w-5" />
           {project.name}
         </h1>
         <ProjectMenu project={project} />

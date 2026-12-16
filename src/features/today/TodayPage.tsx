@@ -2,6 +2,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { CalendarClock } from "lucide-react";
 import { Link } from "react-router-dom";
 import { db } from "../../db/database";
+import { ProjectIcon } from "../projects/ProjectIcon";
 import { PriorityBadge } from "../../shared/components/PriorityBadge";
 import { useNow } from "../../shared/hooks/useNow";
 import type { Project, Task } from "../../shared/types";
@@ -115,7 +116,7 @@ function TodaySection({
                         style={{ backgroundColor: project.color ?? "#a1a1aa" }}
                         aria-hidden
                       />
-                      {project.icon ? `${project.icon} ` : ""}
+                      <ProjectIcon icon={project.icon} />
                       {project.name}
                     </Link>
                   )}

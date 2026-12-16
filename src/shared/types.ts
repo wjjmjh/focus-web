@@ -13,6 +13,7 @@ export interface Project {
   /** CRDT form of `description`; concurrent edits merge character-wise. */
   descriptionCrdt?: TextCrdtElement[];
   color?: string;
+  /** An emoji, or a small square image as a `data:image/...` URL. */
   icon?: string;
   /** Optional labels; absent on records created before project tags existed. */
   tagIds?: string[];

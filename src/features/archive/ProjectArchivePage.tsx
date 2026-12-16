@@ -7,6 +7,7 @@ import { db } from "../../db/database";
 import { sumSessions } from "../../services/focusService";
 import { deleteTask, restoreTask } from "../../services/taskService";
 import { ConfirmDialog } from "../../shared/components/Dialog";
+import { ProjectIcon } from "../projects/ProjectIcon";
 import { PriorityBadge } from "../../shared/components/PriorityBadge";
 import { TagChip } from "../../shared/components/TagChip";
 import type { Tag, Task } from "../../shared/types";
@@ -137,7 +138,7 @@ export function ProjectArchivePage() {
           <ArrowLeft className="h-5 w-5" />
         </Link>
         <h1 className="text-lg font-semibold text-zinc-100">
-          {project.icon ? `${project.icon} ` : ""}
+          <ProjectIcon icon={project.icon} className="h-5 w-5" />
           {project.name}
           <span className="ml-2 font-normal text-zinc-500">Archive</span>
         </h1>
