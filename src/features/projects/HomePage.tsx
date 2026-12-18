@@ -1,10 +1,14 @@
+import { closestCenter, DndContext, DragOverlay } from "@dnd-kit/core";
+import { rectSortingStrategy, SortableContext, useSortable } from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 import { useLiveQuery } from "dexie-react-hooks";
 import { ArchiveRestore, Plus, Search as SearchIcon, Timer, Trash2 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { db } from "../../db/database";
 import { ProjectIcon } from "./ProjectIcon";
-import { deleteProject, restoreProject } from "../../services/projectService";
+import { useProjectReorder } from "./useProjectReorder";
+import { compareProjects, deleteProject, restoreProject } from "../../services/projectService";
 import { sumSessions } from "../../services/focusService";
 import { ConfirmDialog } from "../../shared/components/Dialog";
 import {
@@ -109,9 +113,16 @@ export function HomePage() {
     return true;
   };
 
-  const active = (projects ?? [])
-    .filter((p) => p.archivedAt === undefined && matches(p))
-    .sort((a, b) => a.name.localeCompare(b.name));
+  // Reordering is only offered on the full, unfiltered list - dropping a
+  // card between two visible neighbours of a filtered list says nothing
+  // about where it belongs among the hidden ones.
+  const live = useMemo(
+    () => (projects ?? []).filter((p) => p.archivedAt === undefined),
+    [projects],
+  );
+  const reorder = useProjectReorder(live);
+  const sortable = q === "" && !filtersActive;
+  const active = sortable ? reorder.ordered : live.filter(matches).sort(compareProjects);
   const archived = (projects ?? [])
     .filter((p) => p.archivedAt !== undefined && matches(p))
     .sort((a, b) => a.name.localeCompare(b.name));
@@ -235,19 +246,47 @@ export function HomePage() {
         </p>
       )}
 
-      <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-2">
-        {active.map((p) => (
-          <ProjectCard
-            key={p.id}
-            project={p}
-            tags={(p.tagIds ?? [])
-              .map((id) => tagById.get(id))
-              .filter((t): t is Tag => t !== undefined)}
-            stats={statsByProject.get(p.id)}
-            onOpen={() => navigate(`/project/${p.id}`)}
-          />
-        ))}
-      </div>
+      <DndContext
+        sensors={reorder.sensors}
+        collisionDetection={closestCenter}
+        onDragStart={reorder.onDragStart}
+        onDragEnd={reorder.onDragEnd}
+        onDragCancel={reorder.onDragCancel}
+      >
+        <SortableContext items={active.map((p) => p.id)} strategy={rectSortingStrategy}>
+          <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {active.map((p) => (
+              <SortableCardShell key={p.id} id={p.id} enabled={sortable}>
+                <ProjectCard
+                  project={p}
+                  tags={(p.tagIds ?? [])
+                    .map((id) => tagById.get(id))
+                    .filter((t): t is Tag => t !== undefined)}
+                  stats={statsByProject.get(p.id)}
+                  onOpen={() => {
+                    // A drag's trailing click event must not navigate.
+                    if (!reorder.justDropped()) navigate(`/project/${p.id}`);
+                  }}
+                />
+              </SortableCardShell>
+            ))}
+          </div>
+        </SortableContext>
+        <DragOverlay>
+          {reorder.activeProject && (
+            <div data-testid="drag-overlay" className="cursor-grabbing">
+              <ProjectCard
+                project={reorder.activeProject}
+                tags={(reorder.activeProject.tagIds ?? [])
+                  .map((id) => tagById.get(id))
+                  .filter((t): t is Tag => t !== undefined)}
+                stats={statsByProject.get(reorder.activeProject.id)}
+                onOpen={() => {}}
+              />
+            </div>
+          )}
+        </DragOverlay>
+      </DndContext>
 
       {archived.length > 0 && (
         <section className="mt-12">
@@ -315,6 +354,34 @@ export function HomePage() {
           onCancel={() => setDeleting(undefined)}
         />
       )}
+    </div>
+  );
+}
+
+/** Makes a project card a sortable drag item; inert when lists are filtered. */
+function SortableCardShell({
+  id,
+  enabled,
+  children,
+}: {
+  id: string;
+  enabled: boolean;
+  children: ReactNode;
+}) {
+  // Pointer-only drag: dnd-kit's aria attributes would wrap the card (a
+  // role=button with its own controls) in a second focusable button.
+  const { listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+    id,
+    disabled: !enabled,
+  });
+  return (
+    <div
+      ref={setNodeRef}
+      style={{ transform: CSS.Transform.toString(transform), transition }}
+      className={isDragging ? "opacity-30" : undefined}
+      {...listeners}
+    >
+      {children}
     </div>
   );
 }

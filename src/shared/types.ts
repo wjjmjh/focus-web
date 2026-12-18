@@ -19,6 +19,12 @@ export interface Project {
   tagIds?: string[];
   /** OR-Set clocks for `tagIds`; concurrent tag adds/removes merge. */
   tagClocks?: TagClocks;
+  /**
+   * Fractional position string (see positionBetween); plain string
+   * comparison orders the project lists. Absent until the user first
+   * drags a project - compareProjects falls back to name order.
+   */
+  sortOrder?: string;
   createdAt: string;
   updatedAt: string;
   archivedAt?: string;

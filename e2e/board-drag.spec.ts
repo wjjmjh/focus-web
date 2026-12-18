@@ -173,3 +173,38 @@ test("drag Focus → Done stops the timer and celebrates", async ({ page }) => {
   await expect(column(page, "Done").getByText("Ship it")).toBeVisible();
   await expect(page.getByTestId("live-focus-time")).toHaveCount(0);
 });
+
+test("sidebar projects reorder by drag and persist", async ({ page }) => {
+  // Two more projects: "E2E Project" from setup makes three.
+  for (const name of ["Second", "Third"]) {
+    await page.getByRole("complementary").getByRole("button", { name: "New project" }).click();
+    await page.getByLabel("Name", { exact: true }).fill(name);
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("heading", { name })).toBeVisible();
+  }
+  const sidebar = page.getByRole("complementary");
+  const row = (name: string) => sidebar.getByRole("link", { name });
+  const names = () =>
+    sidebar
+      .getByRole("link")
+      .filter({ hasText: /^(E2E Project|Second|Third)/ })
+      .allTextContents();
+  // Alphabetical before any drag.
+  await expect.poll(names).toEqual(["E2E Project", "Second", "Third"]);
+
+  // Park on Second's board so a stray navigation is detectable.
+  await row("Second").click();
+  await expect(page.getByRole("heading", { name: "Second" })).toBeVisible();
+
+  await drag(page, row("Third"), row("E2E Project"));
+  await expect.poll(names).toEqual(["Third", "E2E Project", "Second"]);
+
+  // The drag's trailing click must not have navigated to Third's board.
+  await expect(page.getByRole("heading", { name: "Second" })).toBeVisible();
+
+  // One more move touches only the moved project and survives a reload.
+  await drag(page, row("Second"), row("E2E Project"));
+  await expect.poll(names).toEqual(["Third", "Second", "E2E Project"]);
+  await page.reload();
+  await expect.poll(names).toEqual(["Third", "Second", "E2E Project"]);
+});

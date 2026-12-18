@@ -616,6 +616,9 @@ func validateRecordShape(table string, obj map[string]any) string {
 		if icon, present := obj["icon"]; present && !isString(icon, 150_000) {
 			return "project icon invalid"
 		}
+		if so, present := obj["sortOrder"]; present && !isString(so, 300) {
+			return "project sortOrder invalid"
+		}
 		if crdt, present := obj["descriptionCrdt"]; present && !validCrdt(crdt, true) {
 			return "project descriptionCrdt invalid"
 		}

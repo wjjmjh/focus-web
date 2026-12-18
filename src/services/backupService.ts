@@ -129,6 +129,7 @@ const projectSchema = z.object({
   tagIds: z.array(z.uuid()).optional(),
   tagClocks: tagClockSchema.optional(),
   descriptionCrdt: crdtSchema.optional(),
+  sortOrder: z.string().optional(),
   createdAt: isoString,
   updatedAt: isoString,
   archivedAt: isoString.optional(),

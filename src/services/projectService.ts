@@ -1,9 +1,76 @@
 import { db } from "../db/database";
 import type { Project } from "../shared/types";
+import { compareSortOrder } from "../shared/utils/ordering";
 import { nowIso } from "../shared/utils/time";
 import { seedTagClocks, updateTagClocks } from "./orSet";
-import { applyTextEdit, crdtFromText } from "./textCrdt";
+import { applyTextEdit, crdtFromText, positionBetween } from "./textCrdt";
 import { deleteTask } from "./taskService";
+
+/**
+ * Display order of project lists: dragged projects (those holding a
+ * sortOrder) come first in their chosen order; the rest follow by name,
+ * which is also the pre-drag default for the whole list.
+ */
+export function compareProjects(a: Project, b: Project): number {
+  const ak = typeof a.sortOrder === "string" && a.sortOrder !== "" ? a.sortOrder : undefined;
+  const bk = typeof b.sortOrder === "string" && b.sortOrder !== "" ? b.sortOrder : undefined;
+  if (ak !== undefined && bk !== undefined && ak !== bk) return compareSortOrder(ak, bk);
+  if (ak !== undefined && bk === undefined) return -1;
+  if (ak === undefined && bk !== undefined) return 1;
+  return a.name.localeCompare(b.name);
+}
+
+/**
+ * Persist a drag. `orderedIds` is the full desired order of the live
+ * project list, `movedId` the project that was dragged. Normally only the
+ * moved project gets a fresh fractional key between its new neighbours;
+ * the first drag ever (or an inconsistent list) materializes keys for
+ * every project so the whole order becomes explicit.
+ */
+export async function reorderProjects(orderedIds: string[], movedId: string): Promise<void> {
+  await db.transaction("rw", db.projects, async () => {
+    const rows = await db.projects.bulkGet(orderedIds);
+    const byId = new Map<string, Project>();
+    for (const row of rows) if (row) byId.set(row.id, row);
+    const now = nowIso();
+
+    // Are the unmoved projects already explicitly ordered as displayed?
+    let consistent = true;
+    let prev = "";
+    for (const id of orderedIds) {
+      if (id === movedId) continue;
+      const key = byId.get(id)?.sortOrder;
+      if (typeof key !== "string" || key === "" || (prev !== "" && key <= prev)) {
+        consistent = false;
+        break;
+      }
+      prev = key;
+    }
+
+    if (consistent && byId.has(movedId)) {
+      const idx = orderedIds.indexOf(movedId);
+      const before = idx > 0 ? (byId.get(orderedIds[idx - 1])?.sortOrder as string) : "";
+      const after =
+        idx >= 0 && idx < orderedIds.length - 1
+          ? (byId.get(orderedIds[idx + 1])?.sortOrder as string)
+          : "";
+      await db.projects.update(movedId, {
+        sortOrder: positionBetween(before, after),
+        updatedAt: now,
+      });
+      return;
+    }
+
+    let key = "";
+    for (const id of orderedIds) {
+      key = positionBetween(key, "");
+      const row = byId.get(id);
+      if (row && row.sortOrder !== key) {
+        await db.projects.update(id, { sortOrder: key, updatedAt: now });
+      }
+    }
+  });
+}
 
 export async function createProject(
   name: string,

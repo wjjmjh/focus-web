@@ -1,3 +1,6 @@
+import { closestCenter, DndContext, DragOverlay } from "@dnd-kit/core";
+import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 import { useLiveQuery } from "dexie-react-hooks";
 import { BarChart3, CalendarClock, FolderKanban, LogOut, Menu, Plus, Settings } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -10,6 +13,8 @@ import { useUiStore } from "../store/uiStore";
 import { BackupReminderBanner } from "../features/settings/BackupReminderBanner";
 import { ProjectDialog } from "../features/projects/ProjectMenu";
 import { ProjectIcon } from "../features/projects/ProjectIcon";
+import { useProjectReorder } from "../features/projects/useProjectReorder";
+import type { Project } from "../shared/types";
 import { Dialog } from "../shared/components/Dialog";
 import { TaskDetailPanel } from "../features/tasks/TaskDetailPanel";
 import { ErrorToast } from "./ErrorToast";
@@ -24,15 +29,60 @@ const NAV_ITEMS = [
   { to: "/settings", label: "Settings", icon: Settings },
 ];
 
+/** A sidebar project row: a nav link that is also a sortable drag item. */
+function SidebarProjectLink({
+  project,
+  justDropped,
+}: {
+  project: Project;
+  justDropped: () => boolean;
+}) {
+  // Pointer-only drag: spreading dnd-kit's aria attributes would nest a
+  // focusable "button" wrapper around the link (double tab stops, wrong
+  // semantics). The link inside stays the row's one interactive element.
+  const { listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+    id: project.id,
+  });
+  return (
+    <div
+      ref={setNodeRef}
+      style={{ transform: CSS.Transform.toString(transform), transition }}
+      className={isDragging ? "opacity-30" : undefined}
+      {...listeners}
+    >
+      <NavLink
+        to={`/project/${project.id}`}
+        draggable={false}
+        onClick={(e) => {
+          // A drag's trailing click event must not navigate.
+          if (justDropped()) e.preventDefault();
+        }}
+        className={({ isActive }) =>
+          `flex items-center gap-2 rounded-lg px-3 py-1.5 text-sm ${
+            isActive ? "bg-white/5 font-medium text-zinc-100" : "text-zinc-400 hover:bg-white/5"
+          }`
+        }
+      >
+        <span
+          className="h-2.5 w-2.5 shrink-0 rounded-full"
+          style={{ backgroundColor: project.color ?? "#a1a1aa" }}
+          aria-hidden
+        />
+        <span className="truncate">
+          <ProjectIcon icon={project.icon} />
+          {project.name}
+        </span>
+      </NavLink>
+    </div>
+  );
+}
+
 export function AppShell() {
   const projects = useLiveQuery(
-    () =>
-      db.projects
-        .filter((p) => p.archivedAt === undefined)
-        .toArray()
-        .then((ps) => ps.sort((a, b) => a.name.localeCompare(b.name))),
+    () => db.projects.filter((p) => p.archivedAt === undefined).toArray(),
     [],
   );
+  const reorder = useProjectReorder(projects);
   const [creating, setCreating] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
@@ -178,31 +228,46 @@ export function AppShell() {
             <div className="px-3 pb-1 text-xs font-semibold uppercase tracking-wide text-zinc-400">
               Projects
             </div>
-            <div className="min-h-0 flex-1 overflow-y-auto">
-              {projects?.map((p) => (
-                <NavLink
-                  key={p.id}
-                  to={`/project/${p.id}`}
-                  className={({ isActive }) =>
-                    `flex items-center gap-2 rounded-lg px-3 py-1.5 text-sm ${
-                      isActive
-                        ? "bg-white/5 font-medium text-zinc-100"
-                        : "text-zinc-400 hover:bg-white/5"
-                    }`
-                  }
-                >
-                  <span
-                    className="h-2.5 w-2.5 shrink-0 rounded-full"
-                    style={{ backgroundColor: p.color ?? "#a1a1aa" }}
-                    aria-hidden
-                  />
-                  <span className="truncate">
-                    <ProjectIcon icon={p.icon} />
-                    {p.name}
-                  </span>
-                </NavLink>
-              ))}
-            </div>
+            <DndContext
+              sensors={reorder.sensors}
+              collisionDetection={closestCenter}
+              onDragStart={reorder.onDragStart}
+              onDragEnd={reorder.onDragEnd}
+              onDragCancel={reorder.onDragCancel}
+            >
+              <SortableContext
+                items={reorder.ordered.map((p) => p.id)}
+                strategy={verticalListSortingStrategy}
+              >
+                <div className="min-h-0 flex-1 overflow-y-auto">
+                  {reorder.ordered.map((p) => (
+                    <SidebarProjectLink
+                      key={p.id}
+                      project={p}
+                      justDropped={reorder.justDropped}
+                    />
+                  ))}
+                </div>
+              </SortableContext>
+              <DragOverlay>
+                {reorder.activeProject && (
+                  <div
+                    data-testid="drag-overlay"
+                    className="flex cursor-grabbing items-center gap-2 rounded-lg bg-card px-3 py-1.5 text-sm text-zinc-200 shadow-xl ring-1 ring-edge"
+                  >
+                    <span
+                      className="h-2.5 w-2.5 shrink-0 rounded-full"
+                      style={{ backgroundColor: reorder.activeProject.color ?? "#a1a1aa" }}
+                      aria-hidden
+                    />
+                    <span className="truncate">
+                      <ProjectIcon icon={reorder.activeProject.icon} />
+                      {reorder.activeProject.name}
+                    </span>
+                  </div>
+                )}
+              </DragOverlay>
+            </DndContext>
             <button
               type="button"
               onClick={() => setCreating(true)}

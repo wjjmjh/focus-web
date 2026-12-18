@@ -27,6 +27,7 @@ const rowSchemas: Record<string, z.ZodType> = {
       icon: z.string().optional(),
       tagIds: z.array(z.string()).optional(),
       tagClocks: tagClocks.optional(),
+      sortOrder: z.string().optional(),
       createdAt: iso,
       updatedAt: iso,
       archivedAt: iso.optional(),

@@ -3,6 +3,7 @@ import { CornerDownLeft, Plus, Search } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { db } from "../db/database";
+import { compareProjects } from "../services/projectService";
 import { createTask } from "../services/taskService";
 import { iconText } from "../features/projects/projectIcon";
 import { trapTab } from "../shared/components/focusTrap";
@@ -32,7 +33,11 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
   const location = useLocation();
 
   const projects = useLiveQuery(
-    () => db.projects.filter((p) => p.archivedAt === undefined).toArray(),
+    () =>
+      db.projects
+        .filter((p) => p.archivedAt === undefined)
+        .toArray()
+        .then((ps) => ps.sort(compareProjects)),
     [],
   );
   const q = query.trim().toLowerCase();
