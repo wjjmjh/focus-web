@@ -26,6 +26,7 @@ import { reportError, useUiStore } from "../../store/uiStore";
 import { COLUMN_TITLES } from "../board/columns";
 import { requestMove } from "../board/requestMove";
 import { AttachmentSection } from "./AttachmentSection";
+import { CommentsSection } from "./CommentsSection";
 import { MediaSection } from "./MediaSection";
 import { FocusHistory } from "./FocusHistory";
 import { TagListEditor } from "./TagPicker";
@@ -578,6 +579,9 @@ export function TaskDetailPanel({ taskId }: { taskId: string }) {
           <Field label="Focus time">
             <FocusHistory taskId={task.id} />
           </Field>
+
+          {/* Keyed so composer drafts and staged uploads are per-task. */}
+          <CommentsSection key={task.id} taskId={task.id} />
 
           <Field label="Details">
             <dl className="space-y-1 text-sm">

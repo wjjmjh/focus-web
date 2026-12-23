@@ -1,4 +1,4 @@
-import { differenceInCalendarDays, format, parseISO } from "date-fns";
+import { differenceInCalendarDays, format, formatDistanceStrict, parseISO } from "date-fns";
 import { serverNow } from "../../services/clock";
 
 export function nowIso(): string {
@@ -68,6 +68,13 @@ export function dueState(dueDate: string, now: Date = new Date(serverNow())): Du
 
 export function formatTimestamp(iso: string): string {
   return format(parseISO(iso), "d MMM yyyy, HH:mm");
+}
+
+/** Compact relative label for feed timestamps ("4 minutes ago"). */
+export function timeAgo(iso: string, now: Date = new Date(serverNow())): string {
+  const then = parseISO(iso);
+  if (now.getTime() - then.getTime() < 60_000) return "just now";
+  return formatDistanceStrict(then, now, { addSuffix: true });
 }
 
 export function formatTimeOfDay(iso: string): string {

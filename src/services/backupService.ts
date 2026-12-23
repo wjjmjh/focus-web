@@ -2,6 +2,7 @@ import { z } from "zod";
 import { db } from "../db/database";
 import type {
   Attachment,
+  Comment,
   FocusSession,
   Project,
   SettingRow,
@@ -17,7 +18,7 @@ import { withSyncSuspended } from "./sync/index";
 import { resetSyncProgress, saveGeneration, scheduleCatchUp } from "./sync/remote";
 import { syncDisabled } from "./sync/outbox";
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 export const APP_VERSION = "1.0.0";
 
 /** Bounds against archive bombs (D04): checked before allocation. */
@@ -190,6 +191,18 @@ const attachmentSchema = z.object({
   createdAt: isoString,
   kind: z.enum(["media", "file"]).optional(),
   thumbKey: storageKeyString.optional(),
+  commentId: z.uuid().optional(),
+});
+
+const commentSchema = z.object({
+  id: z.uuid(),
+  taskId: z.uuid(),
+  projectId: z.uuid(),
+  authorId: z.string().optional(),
+  authorName: z.string().optional(),
+  text: z.string(),
+  createdAt: isoString,
+  editedAt: isoString.optional(),
 });
 
 const settingRowSchema = z.object({ key: z.string(), value: z.unknown() });
@@ -209,6 +222,8 @@ const dataSchema = z.object({
   focusSessions: z.array(focusSessionSchema),
   taskActivities: z.array(activitySchema),
   attachments: z.array(attachmentSchema),
+  // Absent in schema-version-1 archives.
+  comments: z.array(commentSchema).default([]),
   settings: z.array(settingRowSchema),
 });
 
@@ -235,7 +250,16 @@ export async function exportWorkspace(
   onProgress?.({ stage: "reading", done: 0, total: 1 });
   const data: WorkspaceData = await db.transaction(
     "r",
-    [db.projects, db.tasks, db.tags, db.focusSessions, db.taskActivities, db.attachments, db.settings],
+    [
+      db.projects,
+      db.tasks,
+      db.tags,
+      db.focusSessions,
+      db.taskActivities,
+      db.attachments,
+      db.comments,
+      db.settings,
+    ],
     async () => ({
       projects: await db.projects.toArray(),
       tasks: await db.tasks.toArray(),
@@ -243,6 +267,7 @@ export async function exportWorkspace(
       focusSessions: await db.focusSessions.toArray(),
       taskActivities: await db.taskActivities.toArray(),
       attachments: await db.attachments.toArray(),
+      comments: await db.comments.toArray(),
       settings: (await db.settings.toArray()) as SettingRow[],
     }),
   );
@@ -381,6 +406,7 @@ export async function validateWorkspaceArchive(file: Blob): Promise<ImportPrevie
   assertUniqueIds("session", data.focusSessions.map((s) => s.id));
   assertUniqueIds("activity", data.taskActivities.map((a) => a.id));
   assertUniqueIds("attachment", data.attachments.map((a) => a.id));
+  assertUniqueIds("comment", data.comments.map((c) => c.id));
 
   const projectIds = new Set(data.projects.map((p) => p.id));
   const tagIds = new Set(data.tags.map((t) => t.id));
@@ -422,6 +448,16 @@ export async function validateWorkspaceArchive(file: Blob): Promise<ImportPrevie
       throw new Error("The backup is inconsistent: an activity references a missing task.");
     }
   }
+  const commentIds = new Set(data.comments.map((c) => c.id));
+  for (const comment of data.comments) {
+    const task = taskById.get(comment.taskId);
+    if (!task) {
+      throw new Error("The backup is inconsistent: a comment references a missing task.");
+    }
+    if (task.projectId !== comment.projectId) {
+      throw new Error("The backup is inconsistent: a comment disagrees with its task's project.");
+    }
+  }
 
   const checksums = parsedManifest.data.checksums;
   const attachmentFiles: Record<string, Uint8Array> = {};
@@ -430,6 +466,11 @@ export async function validateWorkspaceArchive(file: Blob): Promise<ImportPrevie
     if (!task) {
       throw new Error(
         `The backup is inconsistent: attachment "${attachment.name}" references a missing task.`,
+      );
+    }
+    if (attachment.commentId !== undefined && !commentIds.has(attachment.commentId)) {
+      throw new Error(
+        `The backup is inconsistent: attachment "${attachment.name}" references a missing comment.`,
       );
     }
     if (task.projectId !== attachment.projectId) {
@@ -536,6 +577,7 @@ export async function restoreWorkspace(
           focusSessions: d.focusSessions,
           taskActivities: d.taskActivities,
           attachments: d.attachments,
+          comments: d.comments,
           settings: d.settings,
         },
         files: keys,
@@ -582,7 +624,16 @@ export async function restoreWorkspace(
 export async function importWorkspaceLocally(preview: ImportPreview): Promise<void> {
   await db.transaction(
     "rw",
-    [db.projects, db.tasks, db.tags, db.focusSessions, db.taskActivities, db.attachments, db.settings],
+    [
+      db.projects,
+      db.tasks,
+      db.tags,
+      db.focusSessions,
+      db.taskActivities,
+      db.attachments,
+      db.comments,
+      db.settings,
+    ],
     async (trans) => {
       markServerOrigin(trans);
       const d = preview.data;
@@ -593,6 +644,7 @@ export async function importWorkspaceLocally(preview: ImportPreview): Promise<vo
         db.focusSessions.clear(),
         db.taskActivities.clear(),
         db.attachments.clear(),
+        db.comments.clear(),
         db.settings.clear(),
       ]);
       await db.projects.bulkAdd(d.projects as Project[]);
@@ -601,6 +653,7 @@ export async function importWorkspaceLocally(preview: ImportPreview): Promise<vo
       await db.focusSessions.bulkAdd(d.focusSessions as FocusSession[]);
       await db.taskActivities.bulkAdd(d.taskActivities as TaskActivity[]);
       await db.attachments.bulkAdd(d.attachments as Attachment[]);
+      await db.comments.bulkAdd(d.comments as Comment[]);
       await db.settings.bulkAdd(d.settings as SettingRow[]);
     },
   );
@@ -635,6 +688,7 @@ async function restoreFingerprint(preview: ImportPreview): Promise<string> {
     p: d.projects.map((r) => r.id),
     t: d.tasks.map((r) => [r.id, r.updatedAt]),
     a: d.attachments.map((r) => r.id),
+    c: d.comments.map((r) => r.id),
     s: d.focusSessions.length,
     files: Object.keys(preview.attachmentFiles).sort(),
   });

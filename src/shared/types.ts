@@ -138,6 +138,8 @@ export type ActivityType =
   | "tag_removed"
   | "attachment_added"
   | "attachment_removed"
+  | "comment_added"
+  | "comment_removed"
   | "completed"
   | "archived"
   | "restored";
@@ -169,6 +171,26 @@ export interface Attachment {
   kind?: AttachmentKind;
   /** Storage key of a small preview image generated at upload (media only). */
   thumbKey?: string;
+  /** Set when the file belongs to a comment rather than a task section. */
+  commentId?: string;
+}
+
+/**
+ * A comment on a task. Author identity is frozen at creation time (the
+ * account can later be renamed without rewriting history); rows sync
+ * whole-row CAS like sessions - only the author's devices edit them.
+ */
+export interface Comment {
+  id: string;
+  taskId: string;
+  projectId: string;
+  /** Account id at creation; absent when written offline before sign-in. */
+  authorId?: string;
+  authorName?: string;
+  text: string;
+  createdAt: string;
+  /** Present once the text has been edited after posting. */
+  editedAt?: string;
 }
 
 export interface SettingRow {

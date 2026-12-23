@@ -292,9 +292,10 @@ export async function deleteTask(taskId: string): Promise<void> {
   for (const a of attachments) {
     await deleteAttachment(a.id);
   }
-  await db.transaction("rw", [db.tasks, db.focusSessions, db.taskActivities], async () => {
+  await db.transaction("rw", [db.tasks, db.focusSessions, db.taskActivities, db.comments], async () => {
     await db.focusSessions.where("taskId").equals(taskId).delete();
     await db.taskActivities.where("taskId").equals(taskId).delete();
+    await db.comments.where("taskId").equals(taskId).delete();
     await db.tasks.delete(taskId);
   });
 }

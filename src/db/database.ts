@@ -1,6 +1,7 @@
 import Dexie, { type Table } from "dexie";
 import type {
   Attachment,
+  Comment,
   FocusSession,
   Project,
   SettingRow,
@@ -24,6 +25,7 @@ export class FocusDatabase extends Dexie {
   focusSessions!: Table<FocusSession, string>;
   taskActivities!: Table<TaskActivity, string>;
   attachments!: Table<Attachment, string>;
+  comments!: Table<Comment, string>;
   settings!: Table<SettingRow, string>;
   /** Sync queue: committed in the same transaction as the domain write. */
   _outbox!: Table<OutboxRow, number>;
@@ -82,6 +84,12 @@ export class FocusDatabase extends Dexie {
     });
     this.version(6).stores({
       _recovery: "++id, userId",
+    });
+    // v7: task comments; attachments gain a commentId index so a comment's
+    // files resolve without scanning the task's whole attachment list.
+    this.version(7).stores({
+      comments: "id, taskId, projectId, createdAt",
+      attachments: "id, taskId, projectId, commentId, createdAt",
     });
   }
 }

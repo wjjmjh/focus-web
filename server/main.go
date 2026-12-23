@@ -42,6 +42,7 @@ var syncTables = map[string]bool{
 	"focusSessions":  true,
 	"taskActivities": true,
 	"attachments":    true,
+	"comments":       true,
 	"settings":       true,
 }
 

@@ -163,6 +163,7 @@ export const SYNCED_TABLES = [
   "focusSessions",
   "taskActivities",
   "attachments",
+  "comments",
   "settings",
 ] as const;
 

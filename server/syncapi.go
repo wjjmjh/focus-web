@@ -59,7 +59,7 @@ func (s *server) handleRestore(w http.ResponseWriter, r *http.Request) {
 	// duplicate check therefore happens INSIDE the locked transaction.
 	restoreHash := func() string {
 		h := sha256.New()
-		for _, table := range []string{"projects", "tasks", "tags", "focusSessions", "taskActivities", "attachments", "settings"} {
+		for _, table := range []string{"projects", "tasks", "tags", "focusSessions", "taskActivities", "attachments", "comments", "settings"} {
 			for _, raw := range body.Tables[table] {
 				h.Write(raw)
 				h.Write([]byte{0})
@@ -715,6 +715,28 @@ func validateRecordShape(table string, obj map[string]any) string {
 		if size, ok := obj["size"].(float64); !ok || size < 0 {
 			return "attachment size invalid"
 		}
+		if v, present := obj["commentId"]; present {
+			if s, ok := v.(string); !ok || s == "" || len(s) > 300 {
+				return "attachment comment reference invalid"
+			}
+		}
+	case "comments":
+		if !isString(obj["taskId"], 300) || obj["taskId"] == "" ||
+			!isString(obj["projectId"], 300) || obj["projectId"] == "" {
+			return "comment references invalid"
+		}
+		if !isString(obj["text"], 50000) {
+			return "comment text invalid"
+		}
+		if !isISODate(obj["createdAt"]) || !optionalISODate(obj, "editedAt") {
+			return "comment dates invalid"
+		}
+		if v, present := obj["authorId"]; present && !isString(v, 300) {
+			return "comment author invalid"
+		}
+		if v, present := obj["authorName"]; present && !isString(v, 200) {
+			return "comment author invalid"
+		}
 	case "settings":
 		// key identity already checked; value is free-form.
 	}
@@ -727,7 +749,7 @@ func parentRef(table string, obj map[string]any) (parentTable, parentID string) 
 	case "tasks":
 		id, _ := obj["projectId"].(string)
 		return "projects", id
-	case "focusSessions", "taskActivities", "attachments":
+	case "focusSessions", "taskActivities", "attachments", "comments":
 		id, _ := obj["taskId"].(string)
 		return "tasks", id
 	}
@@ -1069,28 +1091,49 @@ func (s *server) handlePush(w http.ResponseWriter, r *http.Request) {
 		// The full cascade set: this row plus every live descendant, so
 		// a parent delete converges server-side even for replicas that
 		// never saw the client's own cascade.
+		// Deduplicated: a comment's attachment is reachable both through
+		// its task and through its comment, and must be tombstoned (and
+		// its bytes queued) exactly once.
 		toDelete := []change{c}
+		queued := map[string]bool{c.Table + "|" + c.Key: true}
+		enqueue := func(table, id string) {
+			if queued[table+"|"+id] {
+				return
+			}
+			queued[table+"|"+id] = true
+			toDelete = append(toDelete, change{Table: table, Op: "delete", Key: id})
+		}
 		if c.Table == "projects" {
 			taskIDs, err := childIDs("tasks", "projectId", c.Key)
 			if err != nil {
 				return opOutcome{}, err
 			}
 			for _, id := range taskIDs {
-				toDelete = append(toDelete, change{Table: "tasks", Op: "delete", Key: id})
+				enqueue("tasks", id)
 			}
 		}
+		type childRef struct{ table, field string }
 		for i := 0; i < len(toDelete); i++ {
 			d := toDelete[i]
-			if d.Table != "tasks" {
-				continue
+			var children []childRef
+			switch d.Table {
+			case "tasks":
+				children = []childRef{
+					{"focusSessions", "taskId"},
+					{"taskActivities", "taskId"},
+					{"attachments", "taskId"},
+					{"comments", "taskId"},
+				}
+			case "comments":
+				children = []childRef{{"attachments", "commentId"}}
 			}
-			for _, childTable := range []string{"focusSessions", "taskActivities", "attachments"} {
-				ids, err := childIDs(childTable, "taskId", d.Key)
+			for _, ch := range children {
+				ids, err := childIDs(ch.table, ch.field, d.Key)
 				if err != nil {
 					return opOutcome{}, err
 				}
 				for _, id := range ids {
-					toDelete = append(toDelete, change{Table: childTable, Op: "delete", Key: id})
+					enqueue(ch.table, id)
 				}
 			}
 		}
@@ -1621,7 +1664,7 @@ func validateRestoreGraph(tables map[string][]json.RawMessage) string {
 	if msg != "" {
 		return msg
 	}
-	for _, table := range []string{"tags", "focusSessions", "taskActivities", "attachments"} {
+	for _, table := range []string{"tags", "focusSessions", "taskActivities", "attachments", "comments"} {
 		if _, m := ids(table, "id"); m != "" {
 			return m
 		}
@@ -1633,7 +1676,7 @@ func validateRestoreGraph(tables map[string][]json.RawMessage) string {
 			return "task references a missing project"
 		}
 	}
-	for _, table := range []string{"focusSessions", "taskActivities", "attachments"} {
+	for _, table := range []string{"focusSessions", "taskActivities", "attachments", "comments"} {
 		for _, raw := range tables[table] {
 			var obj map[string]any
 			_ = json.Unmarshal(raw, &obj)

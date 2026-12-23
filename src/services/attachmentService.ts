@@ -184,7 +184,7 @@ export function isMediaAttachment(a: { mimeType: string; kind?: AttachmentKind }
  * attachment (D07).
  */
 let thumbnailChain: Promise<void> = Promise.resolve();
-function generateThumbnailLater(attachmentId: string, storageKey: string, file: File): void {
+export function scheduleThumbnail(attachmentId: string, storageKey: string, file: File): void {
   thumbnailChain = thumbnailChain
     .then(async () => {
       const thumb = await makeThumbnail(file);
@@ -234,7 +234,7 @@ export async function addAttachment(
     throw err;
   }
   await logActivity(taskId, "attachment_added", { name: file.name });
-  generateThumbnailLater(attachment.id, storageKey, file);
+  scheduleThumbnail(attachment.id, storageKey, file);
   return attachment;
 }
 
@@ -251,6 +251,49 @@ export async function deleteAttachment(attachmentId: string): Promise<void> {
   // window (D01).
   await db.attachments.delete(attachmentId);
   await logActivity(attachment.taskId, "attachment_removed", { name: attachment.name });
+}
+
+/**
+ * A file whose bytes already live in storage but whose metadata row does
+ * not exist yet. The comment composer uploads on pick (honest progress,
+ * cancellable) and only creates rows when the comment is posted; a staged
+ * file that is never posted is discarded byte-side only.
+ */
+export interface StagedUpload {
+  storageKey: string;
+  file: File;
+}
+
+export async function uploadStaged(file: File, opts?: UploadOptions): Promise<StagedUpload> {
+  const storageKey = crypto.randomUUID();
+  await attachmentStorage().save(storageKey, file, opts);
+  return { storageKey, file };
+}
+
+/** Deletes the bytes of a staged file that will never become a row. */
+export function discardStaged(staged: StagedUpload): void {
+  void attachmentStorage()
+    .delete(staged.storageKey)
+    .catch(() => undefined);
+}
+
+/** The metadata row for a staged file; the caller persists it. */
+export function stagedAttachmentRow(
+  staged: StagedUpload,
+  task: { id: string; projectId: string },
+  commentId: string,
+): Attachment {
+  return {
+    id: crypto.randomUUID(),
+    taskId: task.id,
+    projectId: task.projectId,
+    name: staged.file.name,
+    mimeType: staged.file.type || "application/octet-stream",
+    size: staged.file.size,
+    storageKey: staged.storageKey,
+    createdAt: nowIso(),
+    commentId,
+  };
 }
 
 export function formatBytes(bytes: number): string {

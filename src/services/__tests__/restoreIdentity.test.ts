@@ -31,6 +31,7 @@ function previewOf(name: string): ImportPreview {
       focusSessions: [],
       taskActivities: [],
       attachments: [],
+      comments: [],
       settings: [],
     },
     attachmentFiles: {},

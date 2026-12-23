@@ -27,13 +27,14 @@ export function AttachmentSection({
   onAdd: (files: File[]) => void;
   onRemove: (id: string) => void;
 }) {
-  // Media lives in the Media section; this lists everything else.
+  // Media lives in the Media section, comment files in the comment
+  // thread; this lists everything else.
   const attachments = useLiveQuery(
     () =>
       db.attachments
         .where("taskId")
         .equals(taskId)
-        .filter((a) => !isMediaAttachment(a))
+        .filter((a) => a.commentId === undefined && !isMediaAttachment(a))
         .toArray(),
     [taskId],
   );

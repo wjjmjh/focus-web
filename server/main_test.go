@@ -125,6 +125,21 @@ func TestValidateChange(t *testing.T) {
 	bad(change{Table: "tasks", Op: "delete", Key: "k1", OpID: "bad opid!"})
 	ok(change{Table: "settings", Op: "put", Key: "app", Data: []byte(`{"key":"app","value":{}}`)})
 	bad(change{Table: "settings", Op: "put", Key: "app", Data: []byte(`{"key":"other","value":{}}`)})
+
+	comment := `{"id":"c1","taskId":"k1","projectId":"p1","authorId":"u1","authorName":"stephen",` +
+		`"text":"hello","createdAt":"2026-01-01T00:00:00.000Z"}`
+	ok(change{Table: "comments", Op: "put", Key: "c1", Data: []byte(comment)})
+	bad(change{Table: "comments", Op: "put", Key: "c1",
+		Data: []byte(`{"id":"c1","taskId":"","projectId":"p1","text":"x","createdAt":"2026-01-01T00:00:00.000Z"}`)}) // empty parent
+	bad(change{Table: "comments", Op: "put", Key: "c1",
+		Data: []byte(`{"id":"c1","taskId":"k1","projectId":"p1","text":"x","createdAt":"nope"}`)}) // bad date
+	bad(change{Table: "comments", Op: "put", Key: "c1",
+		Data: []byte(`{"id":"c1","taskId":"k1","projectId":"p1","createdAt":"2026-01-01T00:00:00.000Z"}`)}) // missing text
+	attachment := `{"id":"a1","taskId":"k1","projectId":"p1","name":"f.txt","mimeType":"text/plain",` +
+		`"size":3,"storageKey":"deadbeef","createdAt":"2026-01-01T00:00:00.000Z"`
+	ok(change{Table: "attachments", Op: "put", Key: "a1", Data: []byte(attachment + `}`)})
+	ok(change{Table: "attachments", Op: "put", Key: "a1", Data: []byte(attachment + `,"commentId":"c1"}`)})
+	bad(change{Table: "attachments", Op: "put", Key: "a1", Data: []byte(attachment + `,"commentId":""}`)}) // empty ref
 }
 
 /* ---- misc ---- */

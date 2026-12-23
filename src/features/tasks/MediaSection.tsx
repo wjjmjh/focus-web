@@ -32,8 +32,14 @@ export function MediaSection({
   onAdd: (files: File[]) => void;
   onRemove: (id: string) => void;
 }) {
+  // Comment files live in the comment thread, not the task gallery.
   const media = useLiveQuery(
-    () => db.attachments.where("taskId").equals(taskId).filter(isMediaAttachment).toArray(),
+    () =>
+      db.attachments
+        .where("taskId")
+        .equals(taskId)
+        .filter((a) => a.commentId === undefined && isMediaAttachment(a))
+        .toArray(),
     [taskId],
   );
   const [viewing, setViewing] = useState<Viewing>();

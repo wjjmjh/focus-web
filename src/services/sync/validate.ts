@@ -94,6 +94,20 @@ const rowSchemas: Record<string, z.ZodType> = {
       size: z.number().nonnegative(),
       storageKey: z.string().min(1),
       createdAt: iso,
+      commentId: z.string().optional(),
+      ...meta,
+    })
+    .loose(),
+  comments: z
+    .object({
+      id: z.string().min(1),
+      taskId: z.string().min(1),
+      projectId: z.string().min(1),
+      authorId: z.string().optional(),
+      authorName: z.string().optional(),
+      text: z.string(),
+      createdAt: iso,
+      editedAt: iso.optional(),
       ...meta,
     })
     .loose(),
