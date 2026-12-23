@@ -35,6 +35,8 @@ interface ColumnProps {
   cards: TaskCardData[];
   /** Upcoming-occurrence previews, rendered after the real cards. */
   ghosts?: GhostData[];
+  /** Opens the series settings for a ghost's template. */
+  onOpenSeries?: (templateId: string) => void;
   /** When set, the header shows the ghost-visibility toggle (Backlog only). */
   ghostToggle?: { shown: boolean; onToggle: () => void };
   /** Set by the board when the keyboard shortcut requests a new task here. */
@@ -47,6 +49,7 @@ export function Column({
   projectId,
   cards,
   ghosts,
+  onOpenSeries,
   ghostToggle,
   autoAdd,
   onAutoAddHandled,
@@ -104,7 +107,11 @@ export function Column({
             <TaskCard key={card.task.id} data={card} />
           ))}
           {(ghosts ?? []).map((g) => (
-            <GhostCard key={g.template.id} ghost={g} />
+            <GhostCard
+              key={g.template.id}
+              ghost={g}
+              onOpen={() => onOpenSeries?.(g.template.id)}
+            />
           ))}
         </div>
       </SortableContext>

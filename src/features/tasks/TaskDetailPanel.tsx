@@ -7,13 +7,11 @@ import { archiveTask, deleteTask, restoreTask, type TaskPatch } from "../../serv
 import {
   deleteSeries,
   reanchorSeries,
-  resumeSeries,
-  setSeriesRule,
   setTaskTagsInScope,
-  stopSeries,
   updateTaskInScope,
   type SeriesScope,
 } from "../../services/seriesService";
+import { applySeriesRule } from "./seriesActions";
 import { nextOccurrenceDue } from "../../services/seriesModel";
 import { recurrenceLabel } from "../../services/recurrence";
 import { ConfirmDialog } from "../../shared/components/Dialog";
@@ -79,25 +77,30 @@ export function TaskDetailPanel({ taskId }: { taskId: string }) {
     [task?.recurringSourceId],
   );
   const closeTask = useUiStore((s) => s.closeTask);
-  const openTask = useUiStore((s) => s.openTask);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [deleteWholeSeries, setDeleteWholeSeries] = useState(false);
 
-  // This panel is either an occurrence editor (an ordinary task, possibly
-  // in a live series) or the series editor (the hidden template, reached
-  // through the ghost card or "Open series").
+  // Only real occurrences are edited here. The hidden series template is
+  // never opened as a task - series-level settings live on the series card
+  // below and in the ghost card's series dialog - so a stale reference to
+  // a template simply closes the panel.
   const isTemplate = task !== undefined && task.recurrence !== undefined;
+  useEffect(() => {
+    if (isTemplate) closeTask();
+  }, [isTemplate, closeTask]);
   const seriesLive =
     !isTemplate &&
     task?.recurringSourceId !== undefined &&
     template !== undefined &&
     template.recurrence !== undefined &&
     template.archivedAt === undefined;
+  const templateId = seriesLive ? template.id : undefined;
   const seriesSize = useLiveQuery(
     () =>
-      isTemplate
-        ? db.tasks.filter((t) => t.recurringSourceId === taskId).count()
+      templateId !== undefined
+        ? db.tasks.filter((t) => t.recurringSourceId === templateId).count()
         : Promise.resolve(0),
-    [taskId, isTemplate],
+    [templateId],
   );
 
   // Edit scope, chosen up front: every live-committed edit routes through
@@ -141,32 +144,11 @@ export function TaskDetailPanel({ taskId }: { taskId: string }) {
    * Schedule changes are series-level by nature. Setting a rule on a plain
    * task converts it into a series; "None" stops the series, with undo.
    */
-  const changeRule = (rule: Parameters<typeof setSeriesRule>[1] | undefined) => {
+  const changeRule = (rule: Parameters<typeof applySeriesRule>[1]) => {
     const current = taskRef.current;
     if (!current) return;
     ownEdits.current.recurrence = Date.now();
-    if (rule) {
-      void setSeriesRule(current, rule).catch((err) =>
-        reportError(err, "The schedule could not be changed."),
-      );
-      return;
-    }
-    const templateId =
-      current.recurrence !== undefined ? current.id : current.recurringSourceId;
-    if (!templateId) return;
-    void stopSeries(templateId)
-      .then((removed) => {
-        if (!removed) return;
-        useUiStore.getState().showNotice({
-          message: "Series stopped",
-          actionLabel: "Undo",
-          onAction: () =>
-            void resumeSeries(templateId, removed).catch((err) =>
-              reportError(err, "The series could not be restarted."),
-            ),
-        });
-      })
-      .catch((err) => reportError(err, "The series could not be stopped."));
+    applySeriesRule(current, rule);
   };
 
   const commitTitle = () => {
@@ -367,7 +349,7 @@ export function TaskDetailPanel({ taskId }: { taskId: string }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [closeTask]);
 
-  if (!task) return null;
+  if (!task || isTemplate) return null;
 
   return (
     <aside
@@ -417,7 +399,10 @@ export function TaskDetailPanel({ taskId }: { taskId: string }) {
           )}
 
           {/*
-            Edit scope, chosen up front (the calendar apps' "this event /
+            The series card: everything series-level, in one place. The top
+            half is the series itself (summary, next date - series-wide by
+            nature, so no scope question arises); the bottom half is the
+            edit scope, chosen up front (the calendar apps' "this event /
             all events" question, adapted to a live editor that commits
             every field as it changes: a save-time dialog has no save to
             hang off, so the scope is a mode the user sets first).
@@ -429,17 +414,36 @@ export function TaskDetailPanel({ taskId }: { taskId: string }) {
                 <span className="min-w-0 flex-1">
                   {recurrenceLabel(template.recurrence)}
                 </span>
-                <button
-                  type="button"
-                  onClick={() => openTask(template.id)}
-                  title="Open the series itself: its schedule, next date, and the defaults new occurrences start from."
-                  className="-my-1 shrink-0 rounded-md px-2 py-1 text-xs font-medium text-zinc-400 hover:bg-white/10 hover:text-zinc-100"
-                >
-                  Open series
-                </button>
+                {(seriesSize ?? 0) > 0 && (
+                  <span className="shrink-0 text-xs text-zinc-500">
+                    {seriesSize === 1 ? "1 occurrence" : `${seriesSize} occurrences`}
+                  </span>
+                )}
               </div>
               <div
-                className="mt-2.5 grid grid-cols-3 rounded-lg bg-black/30 p-0.5"
+                className="mt-2 flex items-center gap-2"
+                title="Series-wide: picking a date moves the whole schedule to start there. No existing task changes."
+              >
+                <span className="text-xs text-zinc-500">Next</span>
+                <DateTimePicker
+                  value={nextOccurrenceDue(template)}
+                  onChange={(next) => {
+                    if (!next) return;
+                    ownEdits.current.dueDate = Date.now();
+                    void reanchorSeries(template.id, next, false).catch((err) =>
+                      reportError(err, "The schedule could not be moved."),
+                    );
+                  }}
+                  allowAllDay
+                  placeholder="Set next date"
+                  ariaLabel="Next occurrence date"
+                />
+              </div>
+              <p className="mb-1 mt-3 text-[11px] font-semibold uppercase tracking-wide text-zinc-500">
+                Edits apply to
+              </p>
+              <div
+                className="grid grid-cols-3 rounded-lg bg-black/30 p-0.5"
                 role="group"
                 aria-label="Edit scope"
               >
@@ -468,20 +472,7 @@ export function TaskDetailPanel({ taskId }: { taskId: string }) {
               </p>
             </div>
           )}
-          {isTemplate && (
-            <div className="rounded-lg border border-emerald-500/20 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-200/90">
-              <div className="flex items-center gap-2">
-                <Repeat className="h-4 w-4 shrink-0" aria-hidden />
-                <span className="min-w-0 flex-1 font-medium">This is the series</span>
-              </div>
-              <p className="mt-1 text-xs text-emerald-200/70">
-                Changes here set what upcoming occurrences start from. Each existing
-                occurrence keeps its own values.
-              </p>
-            </div>
-          )}
-
-          {task.archivedAt === undefined && !isTemplate && (
+          {task.archivedAt === undefined && (
             <Field label="Status" flash={flashes.status !== undefined}>
               <div className="flex flex-wrap gap-1">
                 {TASK_STATUSES.map((status) => (
@@ -520,40 +511,19 @@ export function TaskDetailPanel({ taskId }: { taskId: string }) {
             />
           </Field>
 
-          {isTemplate ? (
-            <Field label="Next occurrence" flash={flashes.dueDate !== undefined}>
-              <DateTimePicker
-                value={nextOccurrenceDue(task)}
-                onChange={(next) => {
-                  if (!next) return;
-                  ownEdits.current.dueDate = Date.now();
-                  void reanchorSeries(task.id, next, false).catch((err) =>
-                    reportError(err, "The schedule could not be moved."),
-                  );
-                }}
-                allowAllDay
-                placeholder="Set next date"
-                ariaLabel="Next occurrence date"
-              />
-              <p className="mt-1 text-xs text-zinc-500">
-                Picking a date moves the whole schedule to start there.
-              </p>
-            </Field>
-          ) : (
-            <Field label="Due date" flash={flashes.dueDate !== undefined}>
-              <DueDatePicker
-                value={task.dueDate}
-                onChange={(dueDate) => commitPatch("dueDate", { dueDate })}
-              />
-            </Field>
-          )}
+          <Field label="Due date" flash={flashes.dueDate !== undefined}>
+            <DueDatePicker
+              value={task.dueDate}
+              onChange={(dueDate) => commitPatch("dueDate", { dueDate })}
+            />
+          </Field>
 
           <Field label="Repeat" flash={flashes.recurrence !== undefined}>
             <RecurrencePicker
-              value={isTemplate ? task.recurrence : seriesLive ? template.recurrence : undefined}
+              value={seriesLive ? template.recurrence : undefined}
               onChange={changeRule}
             />
-            {(seriesLive || isTemplate) && (
+            {seriesLive && (
               <p className="mt-1 text-xs text-zinc-500">
                 One schedule for the whole series. "None" stops it; existing occurrences
                 stay as normal tasks.
@@ -587,31 +557,27 @@ export function TaskDetailPanel({ taskId }: { taskId: string }) {
             />
           </Field>
 
-          {!isTemplate && (
-            <>
-              <Field label="Media">
-                <MediaSection
-                  taskId={task.id}
-                  uploading={uploading}
-                  onAdd={addMedia}
-                  onRemove={removeAttachment}
-                />
-              </Field>
+          <Field label="Media">
+            <MediaSection
+              taskId={task.id}
+              uploading={uploading}
+              onAdd={addMedia}
+              onRemove={removeAttachment}
+            />
+          </Field>
 
-              <Field label="Attachments">
-                <AttachmentSection
-                  taskId={task.id}
-                  uploading={uploading}
-                  onAdd={(files) => addFiles(files, "file")}
-                  onRemove={removeAttachment}
-                />
-              </Field>
+          <Field label="Attachments">
+            <AttachmentSection
+              taskId={task.id}
+              uploading={uploading}
+              onAdd={(files) => addFiles(files, "file")}
+              onRemove={removeAttachment}
+            />
+          </Field>
 
-              <Field label="Focus time">
-                <FocusHistory taskId={task.id} />
-              </Field>
-            </>
-          )}
+          <Field label="Focus time">
+            <FocusHistory taskId={task.id} />
+          </Field>
 
           <Field label="Details">
             <dl className="space-y-1 text-sm">
@@ -627,7 +593,7 @@ export function TaskDetailPanel({ taskId }: { taskId: string }) {
           </Field>
 
           <div className="flex gap-2 border-t border-edge-soft pt-4">
-            {!isTemplate && task.archivedAt === undefined && (
+            {task.archivedAt === undefined && (
               <button
                 type="button"
                 onClick={() => {
@@ -654,11 +620,14 @@ export function TaskDetailPanel({ taskId }: { taskId: string }) {
             )}
             <button
               type="button"
-              onClick={() => setConfirmingDelete(true)}
+              onClick={() => {
+                setDeleteWholeSeries(false);
+                setConfirmingDelete(true);
+              }}
               className="ml-auto flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm text-red-400 hover:bg-red-500/10"
             >
               <Trash2 className="h-4 w-4" aria-hidden />
-              {isTemplate ? "Delete series" : "Delete"}
+              Delete
             </button>
           </div>
         </div>
@@ -666,23 +635,42 @@ export function TaskDetailPanel({ taskId }: { taskId: string }) {
 
       {confirmingDelete && (
         <ConfirmDialog
-          title={isTemplate ? "Delete entire series?" : "Delete task?"}
+          title="Delete task?"
           body={
-            isTemplate
-              ? `"${task.title}" and ${
-                  seriesSize === 1 ? "its 1 occurrence" : `all ${seriesSize ?? 0} of its occurrences`
-                } (completed ones included) will be permanently deleted, with their focus history and attachments.`
-              : `"${task.title}" and its focus history and attachments will be permanently deleted.${
-                  seriesLive ? " Other occurrences in its series are not affected." : ""
-                }`
+            <>
+              <p>
+                {`"${task.title}" and its focus history and attachments will be permanently deleted.`}
+              </p>
+              {seriesLive && (
+                <label className="mt-3 flex cursor-pointer items-start gap-2 rounded-lg border border-red-400/20 bg-red-500/5 px-3 py-2">
+                  <input
+                    type="checkbox"
+                    checked={deleteWholeSeries}
+                    onChange={(e) => setDeleteWholeSeries(e.target.checked)}
+                    className="mt-0.5 accent-red-500"
+                  />
+                  <span className="text-sm text-zinc-300">
+                    Delete the whole series instead - its schedule and{" "}
+                    {seriesSize === 1
+                      ? "this, its only occurrence."
+                      : `all ${seriesSize ?? 0} of its occurrences, completed ones included.`}
+                  </span>
+                </label>
+              )}
+              {seriesLive && !deleteWholeSeries && (
+                <p className="mt-2 text-xs text-zinc-500">
+                  Other occurrences in the series are not affected.
+                </p>
+              )}
+            </>
           }
-          confirmLabel={isTemplate ? "Delete series" : "Delete task"}
+          confirmLabel={deleteWholeSeries ? "Delete series" : "Delete task"}
           destructive
           onConfirm={() => {
             setConfirmingDelete(false);
             closeTask();
-            if (isTemplate) {
-              void deleteSeries(task.id).catch((err) =>
+            if (deleteWholeSeries && templateId !== undefined) {
+              void deleteSeries(templateId).catch((err) =>
                 reportError(err, "The series could not be deleted."),
               );
             } else {

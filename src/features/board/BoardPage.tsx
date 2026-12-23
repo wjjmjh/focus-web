@@ -34,6 +34,7 @@ import { nextOccurrenceDue } from "../../services/seriesModel";
 import { getSettings, updateSettings } from "../../services/settingsService";
 import { useNow } from "../../shared/hooks/useNow";
 import { type GhostData } from "./GhostCard";
+import { SeriesDialog } from "./SeriesDialog";
 import { TaskCardContent, type TaskCardData } from "./TaskCard";
 
 /**
@@ -126,6 +127,8 @@ export function BoardPage() {
   );
   const [activeTaskId, setActiveTaskId] = useState<string>();
   const [autoAddColumn, setAutoAddColumn] = useState<TaskStatus>();
+  // Ghost cards open the series settings dialog for their template.
+  const [seriesId, setSeriesId] = useState<string>();
   const searchRef = useRef<HTMLInputElement>(null);
   const draggingRef = useRef(false);
 
@@ -476,6 +479,7 @@ export function BoardPage() {
                 .map((id) => cardById.get(id))
                 .filter((c) => c !== undefined)}
               ghosts={status === "backlog" && showGhosts ? ghosts : undefined}
+              onOpenSeries={setSeriesId}
               ghostToggle={
                 status === "backlog" && (templates ?? []).length > 0
                   ? {
@@ -498,6 +502,9 @@ export function BoardPage() {
             </div>
           )}
         </DragOverlay>
+        {seriesId !== undefined && (
+          <SeriesDialog templateId={seriesId} onClose={() => setSeriesId(undefined)} />
+        )}
       </DndContext>
     </div>
   );
