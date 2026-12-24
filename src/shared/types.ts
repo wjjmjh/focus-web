@@ -97,6 +97,13 @@ export interface Task {
    * is never re-created here.
    */
   recurrenceSpawnedThrough?: string;
+  /**
+   * On a template: date-only day a paused series resumes. Slots before it
+   * are skipped for good (they never pile up); the fixed grid is untouched,
+   * so the series comes back on its own cadence automatically. Absent or
+   * past means not paused.
+   */
+  recurrencePausedUntil?: string;
   tagIds: string[];
   /** OR-Set clocks for `tagIds`; concurrent tag adds/removes merge. */
   tagClocks?: TagClocks;

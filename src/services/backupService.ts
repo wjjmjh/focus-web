@@ -137,15 +137,27 @@ const projectSchema = z.object({
 });
 
 const taskSchema = z.object({
-  id: z.uuid(),
+  // Not z.uuid(): series occurrences carry deterministic
+  // "<templateId>:<date>" ids.
+  id: z.string().min(1),
   projectId: z.uuid(),
   title: z.string(),
   description: z.string().optional(),
   descriptionCrdt: crdtSchema.optional(),
   status: z.enum(["backlog", "ready", "focus", "done"]),
   priority: z.enum(["none", "low", "medium", "high", "critical"]),
+  difficulty: z.enum(["easy", "medium", "hard", "brutal", "boss"]).optional(),
   dueDate: z.string().optional(),
   focusPaused: z.boolean().optional(),
+  recurrence: z
+    .object({
+      freq: z.enum(["daily", "weekly", "monthly"]),
+      interval: z.number().int().min(1).max(365),
+    })
+    .optional(),
+  recurringSourceId: z.string().min(1).optional(),
+  recurrenceSpawnedThrough: z.string().optional(),
+  recurrencePausedUntil: z.string().optional(),
   tagIds: z.array(z.uuid()),
   tagClocks: tagClockSchema.optional(),
   // Legacy exports carry numeric sort orders; startup migration converts.
@@ -165,7 +177,7 @@ const tagSchema = z.object({
 
 const focusSessionSchema = z.object({
   id: z.uuid(),
-  taskId: z.uuid(),
+  taskId: z.string().min(1),
   projectId: z.uuid(),
   startedAt: isoString,
   endedAt: isoString.optional(),
@@ -174,7 +186,7 @@ const focusSessionSchema = z.object({
 
 const activitySchema = z.object({
   id: z.uuid(),
-  taskId: z.uuid(),
+  taskId: z.string().min(1),
   type: z.string().max(100),
   metadata: z.record(z.string(), z.unknown()).optional(),
   createdAt: isoString,
@@ -182,7 +194,7 @@ const activitySchema = z.object({
 
 const attachmentSchema = z.object({
   id: z.uuid(),
-  taskId: z.uuid(),
+  taskId: z.string().min(1),
   projectId: z.uuid(),
   name: z.string(),
   mimeType: z.string().max(200),
@@ -196,7 +208,7 @@ const attachmentSchema = z.object({
 
 const commentSchema = z.object({
   id: z.uuid(),
-  taskId: z.uuid(),
+  taskId: z.string().min(1),
   projectId: z.uuid(),
   authorId: z.string().optional(),
   authorName: z.string().optional(),

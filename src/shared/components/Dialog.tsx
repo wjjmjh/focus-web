@@ -1,3 +1,4 @@
+import { X } from "lucide-react";
 import { useEffect, useRef, type ReactNode } from "react";
 import { trapTab } from "./focusTrap";
 
@@ -51,7 +52,18 @@ export function Dialog({ title, onClose, children }: DialogProps) {
         tabIndex={-1}
         className="w-full max-w-md rounded-xl bg-card p-5 shadow-xl ring-1 ring-edge outline-none"
       >
-        <h2 className="mb-3 text-lg font-semibold">{title}</h2>
+        <div className="mb-3 flex items-start justify-between gap-3">
+          <h2 className="text-lg font-semibold">{title}</h2>
+          <button
+            type="button"
+            aria-label="Close dialog"
+            title="Close"
+            onClick={onClose}
+            className="-m-1 shrink-0 rounded-md p-1 text-zinc-400 hover:bg-white/10 hover:text-zinc-100"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
         {children}
       </div>
     </div>

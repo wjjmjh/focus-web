@@ -6,6 +6,7 @@ import { activityRecord } from "./activity";
 import { seedTagClocks } from "./orSet";
 import { crdtFromText } from "./textCrdt";
 import { localDateOnly, occurrencesBetween, timeSuffix } from "./recurrence";
+import { spawnFloor } from "./seriesModel";
 
 /**
  * Spawns due occurrences of series templates. The template's due date
@@ -52,7 +53,12 @@ async function materializeTemplate(template: Task, throughDate: string): Promise
   const rule = template.recurrence!;
   const anchor = template.dueDate ?? throughDate;
   const anchorDate = anchor.slice(0, 10);
-  const after = template.recurrenceSpawnedThrough ?? anchorDate;
+  // A pause raises the floor: its days are skipped for good, whether the
+  // pause is still running or already over.
+  const after = spawnFloor(
+    template.recurrenceSpawnedThrough ?? anchorDate,
+    template.recurrencePausedUntil,
+  );
   const slots = occurrencesBetween(rule, anchorDate, after, throughDate);
   if (slots.length === 0) return 0;
   const suffix = timeSuffix(template.dueDate);
@@ -62,7 +68,10 @@ async function materializeTemplate(template: Task, throughDate: string): Promise
     // watermark (or the user removed the rule) since the scan.
     const current = await db.tasks.get(template.id);
     if (!current || current.recurrence === undefined || current.archivedAt !== undefined) return 0;
-    const currentAfter = current.recurrenceSpawnedThrough ?? anchorDate;
+    const currentAfter = spawnFloor(
+      current.recurrenceSpawnedThrough ?? anchorDate,
+      current.recurrencePausedUntil,
+    );
 
     const backlog = await db.tasks
       .where("[projectId+status]")
@@ -104,8 +113,14 @@ async function materializeTemplate(template: Task, throughDate: string): Promise
       created++;
     }
     if (lastSlot > currentAfter) {
+      const pauseOver =
+        current.recurrencePausedUntil !== undefined &&
+        current.recurrencePausedUntil <= throughDate;
       await db.tasks.update(current.id, {
         recurrenceSpawnedThrough: lastSlot,
+        // Housekeeping: an expired pause is inert, but dropping it keeps
+        // rows (and the UI's paused check) unambiguous.
+        ...(pauseOver ? { recurrencePausedUntil: undefined } : {}),
         updatedAt: nowIso(),
       });
     }

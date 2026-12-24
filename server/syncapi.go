@@ -659,6 +659,9 @@ func validateRecordShape(table string, obj map[string]any) string {
 		if v, present := obj["recurrenceSpawnedThrough"]; present && !isString(v, 30) {
 			return "task recurrenceSpawnedThrough invalid"
 		}
+		if v, present := obj["recurrencePausedUntil"]; present && !isString(v, 30) {
+			return "task recurrencePausedUntil invalid"
+		}
 		switch obj["sortOrder"].(type) {
 		case string, float64:
 		default:

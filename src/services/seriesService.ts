@@ -2,6 +2,7 @@ import { db } from "../db/database";
 import type { Task, TaskRecurrence } from "../shared/types";
 import { nowIso } from "../shared/utils/time";
 import { dayBefore, localDateOnly } from "./recurrence";
+import { materializeRecurrences } from "./recurrenceMaterializer";
 import { buildSeriesTemplate } from "./seriesModel";
 import {
   archiveTask,
@@ -65,6 +66,44 @@ export async function reanchorSeries(
     recurrenceSpawnedThrough: anchorTaken ? anchorDate : dayBefore(anchorDate),
     updatedAt: nowIso(),
   });
+}
+
+/**
+ * Pauses spawning until `resumeOn` (date-only): slot days before it are
+ * skipped for good - a pause never piles anything up - and the grid keeps
+ * its anchor, so the series resumes on its original cadence by itself.
+ */
+export async function pauseSeries(templateId: string, resumeOn: string): Promise<void> {
+  if (resumeOn <= localDateOnly(new Date())) {
+    throw new Error("Pick a day after today for the series to resume.");
+  }
+  const template = await db.tasks.get(templateId);
+  if (!template || template.recurrence === undefined) {
+    throw new Error("This series no longer exists.");
+  }
+  await db.tasks.update(templateId, {
+    recurrencePausedUntil: resumeOn,
+    updatedAt: nowIso(),
+  });
+}
+
+/**
+ * Ends a pause today. Days that fell inside it stay skipped (the watermark
+ * absorbs them); today's slot, if the grid has one, spawns right away.
+ */
+export async function unpauseSeries(templateId: string): Promise<void> {
+  const template = await db.tasks.get(templateId);
+  if (!template || template.recurrencePausedUntil === undefined) return;
+  const floor = dayBefore(localDateOnly(new Date()));
+  const watermark = template.recurrenceSpawnedThrough;
+  await db.tasks.update(templateId, {
+    recurrencePausedUntil: undefined,
+    ...(watermark === undefined || watermark < floor
+      ? { recurrenceSpawnedThrough: floor }
+      : {}),
+    updatedAt: nowIso(),
+  });
+  await materializeRecurrences();
 }
 
 /**

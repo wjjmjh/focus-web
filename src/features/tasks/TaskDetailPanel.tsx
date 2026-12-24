@@ -27,6 +27,7 @@ import { COLUMN_TITLES } from "../board/columns";
 import { requestMove } from "../board/requestMove";
 import { AttachmentSection } from "./AttachmentSection";
 import { CommentsSection } from "./CommentsSection";
+import { SeriesPauseControl } from "./SeriesPauseControl";
 import { MediaSection } from "./MediaSection";
 import { FocusHistory } from "./FocusHistory";
 import { TagListEditor } from "./TagPicker";
@@ -439,6 +440,9 @@ export function TaskDetailPanel({ taskId }: { taskId: string }) {
                   placeholder="Set next date"
                   ariaLabel="Next occurrence date"
                 />
+              </div>
+              <div className="mt-2">
+                <SeriesPauseControl template={template} />
               </div>
               <p className="mb-1 mt-3 text-[11px] font-semibold uppercase tracking-wide text-zinc-500">
                 Edits apply to

@@ -9,6 +9,7 @@ import { Dialog } from "../../shared/components/Dialog";
 import { DateTimePicker } from "../../shared/components/DueDatePicker";
 import { RecurrencePicker } from "../../shared/components/RecurrencePicker";
 import { reportError } from "../../store/uiStore";
+import { SeriesPauseControl } from "../tasks/SeriesPauseControl";
 import { applySeriesRule } from "../tasks/seriesActions";
 
 /**
@@ -97,6 +98,8 @@ export function SeriesDialog({
             Picking a date moves the whole schedule to start there.
           </p>
         </div>
+
+        <SeriesPauseControl template={template} />
 
         <div className="border-t border-edge-soft pt-3">
           {confirmingDelete ? (

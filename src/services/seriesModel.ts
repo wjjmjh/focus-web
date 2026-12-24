@@ -2,7 +2,7 @@ import type { Task, TaskRecurrence } from "../shared/types";
 import { nowIso } from "../shared/utils/time";
 import { seedTagClocks } from "./orSet";
 import { crdtFromText } from "./textCrdt";
-import { localDateOnly, nextSlotAfter, timeSuffix } from "./recurrence";
+import { dayBefore, localDateOnly, nextSlotAfter, timeSuffix } from "./recurrence";
 
 /**
  * The series model: a repeating task is a hidden TEMPLATE plus ordinary
@@ -17,6 +17,27 @@ import { localDateOnly, nextSlotAfter, timeSuffix } from "./recurrence";
 /** True for the hidden template row behind a series. */
 export function isSeriesTemplate(t: Task): boolean {
   return t.recurrence !== undefined;
+}
+
+/** True while the series is paused; it resumes on recurrencePausedUntil. */
+export function isSeriesPaused(template: Task, today: Date = new Date()): boolean {
+  return (
+    template.recurrence !== undefined &&
+    template.recurrencePausedUntil !== undefined &&
+    template.recurrencePausedUntil > localDateOnly(today)
+  );
+}
+
+/**
+ * The last day whose slot must not spawn: the spawned-through watermark,
+ * raised through the pause window when one is (or was) set. An expired
+ * pause stays correct here - its days remain skipped - without any state
+ * transition having to run.
+ */
+export function spawnFloor(watermark: string, pausedUntil: string | undefined): string {
+  if (pausedUntil === undefined) return watermark;
+  const lastSkipped = dayBefore(pausedUntil);
+  return lastSkipped > watermark ? lastSkipped : watermark;
 }
 
 /**
@@ -70,7 +91,10 @@ export function nextOccurrenceDue(template: Task, today: Date = new Date()): str
     return undefined;
   }
   const anchorDate = template.dueDate.slice(0, 10);
-  const after = template.recurrenceSpawnedThrough ?? anchorDate;
+  const after = spawnFloor(
+    template.recurrenceSpawnedThrough ?? anchorDate,
+    template.recurrencePausedUntil,
+  );
   const todayDate = localDateOnly(today);
   const slot = nextSlotAfter(
     template.recurrence,

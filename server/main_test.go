@@ -126,6 +126,15 @@ func TestValidateChange(t *testing.T) {
 	ok(change{Table: "settings", Op: "put", Key: "app", Data: []byte(`{"key":"app","value":{}}`)})
 	bad(change{Table: "settings", Op: "put", Key: "app", Data: []byte(`{"key":"other","value":{}}`)})
 
+	pausedTask := `{"id":"k2","projectId":"p1","title":"t","status":"backlog","priority":"none",` +
+		`"tagIds":[],"sortOrder":"a","createdAt":"2026-01-01T00:00:00.000Z","updatedAt":"2026-01-01T00:00:00.000Z",` +
+		`"recurrence":{"freq":"daily","interval":1},"recurrencePausedUntil":"2026-02-01"}`
+	ok(change{Table: "tasks", Op: "put", Key: "k2", Data: []byte(pausedTask)})
+	bad(change{Table: "tasks", Op: "put", Key: "k2",
+		Data: []byte(`{"id":"k2","projectId":"p1","title":"t","status":"backlog","priority":"none",` +
+			`"tagIds":[],"sortOrder":"a","createdAt":"2026-01-01T00:00:00.000Z","updatedAt":"2026-01-01T00:00:00.000Z",` +
+			`"recurrencePausedUntil":42}`)}) // wrong type
+
 	comment := `{"id":"c1","taskId":"k1","projectId":"p1","authorId":"u1","authorName":"stephen",` +
 		`"text":"hello","createdAt":"2026-01-01T00:00:00.000Z"}`
 	ok(change{Table: "comments", Op: "put", Key: "c1", Data: []byte(comment)})

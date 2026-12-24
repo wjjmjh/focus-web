@@ -127,3 +127,49 @@ test("deleting an occurrence can take the whole series, calendar-style", async (
   await expect(column(page, "Backlog").getByText("Gym")).toHaveCount(0);
   await expect(page.getByRole("button", { name: /Upcoming: Gym/ })).toHaveCount(0);
 });
+
+test("a series pauses for a chosen period and resumes early", async ({ page }) => {
+  await makeRepeating(page, "Stretch", "Daily");
+
+  // Pause from the series card with a preset.
+  await panel(page).getByRole("button", { name: "Pause series..." }).click();
+  await panel(page).getByRole("button", { name: "1 week", exact: true }).click();
+  await expect(panel(page).getByText(/Paused · resumes/)).toBeVisible();
+
+  // The board's ghost preview carries the paused marker.
+  await panel(page).getByRole("button", { name: "Close task details" }).click();
+  const ghost = page.getByRole("button", { name: /Upcoming: Stretch/ });
+  await expect(ghost).toBeVisible();
+  await expect(ghost.getByText("paused", { exact: true })).toBeVisible();
+
+  // The series dialog shows the same state and can resume now.
+  await ghost.click();
+  const dialog = page.getByRole("dialog", { name: "Series" });
+  await expect(dialog.getByText(/Paused · resumes/)).toBeVisible();
+  await dialog.getByRole("button", { name: "Resume now" }).click();
+  await expect(dialog.getByText(/Paused · resumes/)).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "Pause series..." })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: /Upcoming: Stretch/ }).getByText("paused")).toHaveCount(
+    0,
+  );
+});
+
+test("the pause chooser cancels cleanly without pausing", async ({ page }) => {
+  await makeRepeating(page, "Journal", "Weekly");
+  await panel(page).getByRole("button", { name: "Pause series..." }).click();
+  await expect(panel(page).getByText("Skipped dates don't pile up", { exact: false })).toBeVisible();
+  await panel(page).getByRole("button", { name: "Cancel pausing" }).click();
+  await expect(panel(page).getByRole("button", { name: "Pause series..." })).toBeVisible();
+  await expect(panel(page).getByText(/Paused · resumes/)).toHaveCount(0);
+});
+
+test("the series dialog closes from its close button", async ({ page }) => {
+  await makeRepeating(page, "Meditate", "Daily");
+  await panel(page).getByRole("button", { name: "Close task details" }).click();
+  await page.getByRole("button", { name: /Upcoming: Meditate/ }).click();
+  const dialog = page.getByRole("dialog", { name: "Series" });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Close dialog" }).click();
+  await expect(dialog).toHaveCount(0);
+});
